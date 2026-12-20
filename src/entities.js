@@ -399,6 +399,7 @@ export class Bellows {
 
     this.id = config.id;
     this.keyIndex = config.keyIndex ?? null;
+    this.profileLabel = config.profileLabel ?? null;
     this.laneIndex = lane.index;
     this.laneId = lane.id;
     this.laneCode = lane.code;

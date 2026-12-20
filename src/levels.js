@@ -439,6 +439,126 @@ const LEVEL_04_EMITTERS = Object.freeze([
   }),
 ]);
 
+// ---------------------------------------------------------------------------
+// Level 5: Asymmetric Half-Life Rigs
+// 3 bellows with contrasting half-lives (Fast/High, Balanced, Slow/Low) across
+// 4 narrow-band hearths: B1 swivels (+19° / -19°) to feed forked H1 & H2.
+// ---------------------------------------------------------------------------
+const LEVEL_05_CONDUITS = Object.freeze([
+  Object.freeze({ id: 'N', bearingDeg: 0, startLane: 1, endLane: 2, connectsCore: false, kind: 'primary' }),
+  Object.freeze({ id: 'NNW', bearingDeg: 335, startLane: 0, endLane: 1, connectsCore: true, kind: 'secondary' }),
+  Object.freeze({ id: 'NNE', bearingDeg: 25, startLane: 0, endLane: 1, connectsCore: true, kind: 'secondary' }),
+  Object.freeze({ id: 'SE', bearingDeg: 120, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'SW', bearingDeg: 240, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+]);
+
+const LEVEL_05_BELLOWS = Object.freeze([
+  Object.freeze({
+    id: 'B1',
+    keyIndex: 1,
+    profileLabel: 'FAST',
+    laneIndex: 2,
+    bearingDeg: 0,
+    halfLifeSec: 1.45,
+    maxVolume: 1.0,
+    intakeRate: 1.35,
+    pressurePerVolume: 105,
+    nozzleOffsetDeg: 19,
+    maxNozzleOffsetDeg: 45,
+    nozzleSlewDegPerSec: 340,
+    keyboardRotateSpeedDeg: 165,
+  }),
+  Object.freeze({
+    id: 'B2',
+    keyIndex: 2,
+    profileLabel: 'MED',
+    laneIndex: 2,
+    bearingDeg: 120,
+    halfLifeSec: 2.3,
+    maxVolume: 1.0,
+    intakeRate: 0.68,
+    pressurePerVolume: 64,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+  Object.freeze({
+    id: 'B3',
+    keyIndex: 3,
+    profileLabel: 'SLOW',
+    laneIndex: 2,
+    bearingDeg: 240,
+    halfLifeSec: 4.5,
+    maxVolume: 1.0,
+    intakeRate: 0.48,
+    pressurePerVolume: 44,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+]);
+
+const LEVEL_05_HEARTHS = Object.freeze([
+  Object.freeze({
+    id: 'H1',
+    laneIndex: 0,
+    bearingDeg: 335,
+    linkedBellowsIds: Object.freeze(['B1']),
+    initialTemp: 600,
+    safeMin: 510,
+    safeMax: 690,
+    thermalMass: 1.5,
+    coolingCoeff: 0.14,
+    absorbCoeff: 1.55,
+  }),
+  Object.freeze({
+    id: 'H2',
+    laneIndex: 0,
+    bearingDeg: 25,
+    linkedBellowsIds: Object.freeze(['B1']),
+    initialTemp: 590,
+    safeMin: 500,
+    safeMax: 680,
+    thermalMass: 1.5,
+    coolingCoeff: 0.14,
+    absorbCoeff: 1.55,
+  }),
+  Object.freeze({
+    id: 'H3',
+    laneIndex: 0,
+    bearingDeg: 120,
+    linkedBellowsIds: Object.freeze(['B2']),
+    initialTemp: 595,
+    safeMin: 505,
+    safeMax: 685,
+    thermalMass: 1.15,
+    coolingCoeff: 0.21,
+  }),
+  Object.freeze({
+    id: 'H4',
+    laneIndex: 0,
+    bearingDeg: 240,
+    linkedBellowsIds: Object.freeze(['B3']),
+    initialTemp: 585,
+    safeMin: 500,
+    safeMax: 680,
+    thermalMass: 1.25,
+    coolingCoeff: 0.2,
+  }),
+]);
+
+const LEVEL_05_EMITTERS = Object.freeze([
+  Object.freeze({
+    id: 'E1',
+    laneIndex: 1,
+    bearingDeg: 180,
+    orbitSpeedDegPerSec: 15,
+    spawnIntervalSec: 0.46,
+    segmentArcDeg: 12,
+    halfLifeSec: 1.8,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
@@ -564,6 +684,37 @@ export const LEVEL_MANIFEST = Object.freeze([
     bellows: LEVEL_04_BELLOWS,
     hearths: LEVEL_04_HEARTHS,
     emitters: LEVEL_04_EMITTERS,
+  }),
+  Object.freeze({
+    id: 5,
+    code: '05',
+    name: 'Asymmetric Half-Life Rigs',
+    subtitle: 'Swivel fast-decay B1 across H1/H2 while pacing med B2 and slow flywheel B3.',
+    tutorialMode: false,
+    stabilization: Object.freeze({
+      targetSec: 12.0,
+      decayRate: 0.38,
+    }),
+    ambientCycle: Object.freeze({
+      waveform: 'sine',
+      periodSec: 18.0,
+      baseTemp: 210,
+      amplitude: 190,
+      minTemp: 0,
+      maxTemp: 900,
+      phaseOffset: 0,
+      warningWindowSec: 2.0,
+    }),
+    ring: Object.freeze({
+      coreRadiusNorm: DEFAULT_CORE_RADIUS_NORM,
+      sectorCount: DEFAULT_SECTOR_COUNT,
+      snapStepDeg: DEFAULT_SNAP_STEP_DEG,
+      lanes: DEFAULT_RING_LANES,
+      conduits: LEVEL_05_CONDUITS,
+    }),
+    bellows: LEVEL_05_BELLOWS,
+    hearths: LEVEL_05_HEARTHS,
+    emitters: LEVEL_05_EMITTERS,
   }),
 ]);
 

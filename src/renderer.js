@@ -2047,18 +2047,19 @@ export class CyclotronRenderer {
         ctx.fillRect(padX + 4, ry - 4, 2.5, rowH - 6);
       }
 
-      // Header row: [1] B1   t½:2.4s   54%
+      // Header row: [1] B1 FAST   t½:1.3s   54%
       ctx.font = `700 10px ${MONO_FONT}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillStyle = b.isSelected ? '#e8f7ff' : '#9fb8cc';
       const keyLabel = b.keyIndex ? `[${b.keyIndex}] ${b.id}` : b.id;
-      ctx.fillText(keyLabel, barX, ry);
+      const fullLabel = b.profileLabel ? `${keyLabel}·${b.profileLabel}` : keyLabel;
+      ctx.fillText(fullLabel, barX, ry);
 
       ctx.font = `500 9px ${MONO_FONT}`;
       ctx.fillStyle = 'rgba(130, 162, 188, 0.8)';
       ctx.textAlign = 'center';
-      ctx.fillText(`t½ ${b.halfLifeSec.toFixed(1)}s`, barX + barW * 0.54, ry + 0.5);
+      ctx.fillText(`t½ ${b.halfLifeSec.toFixed(1)}s`, barX + barW * 0.62, ry + 0.5);
 
       ctx.font = `700 10px ${MONO_FONT}`;
       ctx.textAlign = 'right';
