@@ -559,6 +559,47 @@ const LEVEL_05_EMITTERS = Object.freeze([
   }),
 ]);
 
+// ---------------------------------------------------------------------------
+// Level 6: Harmonic Phase Inversion
+// 4 cardinal hearths behind a fast harmonic sine cycle disrupted by sudden
+// Thermal Inversion Pulses (Expansion -> 0°K Flash-Contraction) that vent
+// over-compressed bladders (>= 72% pressure or >= 88% compression).
+// ---------------------------------------------------------------------------
+const LEVEL_06_CONDUITS = Object.freeze([
+  Object.freeze({ id: 'N', bearingDeg: 0, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'E', bearingDeg: 90, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'S', bearingDeg: 180, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'W', bearingDeg: 270, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+]);
+
+const LEVEL_06_BELLOWS = Object.freeze([
+  Object.freeze({ id: 'B1', keyIndex: 1, laneIndex: 2, bearingDeg: 0, halfLifeSec: 2.0, intakeRate: 0.74, pressurePerVolume: 64 }),
+  Object.freeze({ id: 'B2', keyIndex: 2, laneIndex: 2, bearingDeg: 90, halfLifeSec: 1.9, intakeRate: 0.74, pressurePerVolume: 64 }),
+  Object.freeze({ id: 'B3', keyIndex: 3, laneIndex: 2, bearingDeg: 180, halfLifeSec: 2.2, intakeRate: 0.72, pressurePerVolume: 62 }),
+  Object.freeze({ id: 'B4', keyIndex: 4, laneIndex: 2, bearingDeg: 270, halfLifeSec: 1.85, intakeRate: 0.76, pressurePerVolume: 65 }),
+]);
+
+const LEVEL_06_HEARTHS = Object.freeze([
+  Object.freeze({ id: 'H1', laneIndex: 0, bearingDeg: 0, linkedBellowsIds: Object.freeze(['B1']), initialTemp: 590, safeMin: 475, safeMax: 730, thermalMass: 1.26, coolingCoeff: 0.21 }),
+  Object.freeze({ id: 'H2', laneIndex: 0, bearingDeg: 90, linkedBellowsIds: Object.freeze(['B2']), initialTemp: 600, safeMin: 480, safeMax: 735, thermalMass: 1.22, coolingCoeff: 0.21 }),
+  Object.freeze({ id: 'H3', laneIndex: 0, bearingDeg: 180, linkedBellowsIds: Object.freeze(['B3']), initialTemp: 585, safeMin: 475, safeMax: 725, thermalMass: 1.3, coolingCoeff: 0.21 }),
+  Object.freeze({ id: 'H4', laneIndex: 0, bearingDeg: 270, linkedBellowsIds: Object.freeze(['B4']), initialTemp: 605, safeMin: 485, safeMax: 735, thermalMass: 1.24, coolingCoeff: 0.21 }),
+]);
+
+const LEVEL_06_EMITTERS = Object.freeze([
+  Object.freeze({
+    id: 'E1',
+    laneIndex: 1,
+    bearingDeg: 45,
+    orbitSpeedDegPerSec: 20,
+    spawnIntervalSec: 0.44,
+    segmentArcDeg: 12,
+    halfLifeSec: 1.75,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
@@ -715,6 +756,47 @@ export const LEVEL_MANIFEST = Object.freeze([
     bellows: LEVEL_05_BELLOWS,
     hearths: LEVEL_05_HEARTHS,
     emitters: LEVEL_05_EMITTERS,
+  }),
+  Object.freeze({
+    id: 6,
+    code: '06',
+    name: 'Harmonic Phase Inversion',
+    subtitle: 'Watch for INV WARN — sudden Flash-Contraction vents over-compressed bladders.',
+    tutorialMode: false,
+    stabilization: Object.freeze({
+      targetSec: 13.0,
+      decayRate: 0.42,
+    }),
+    ambientCycle: Object.freeze({
+      waveform: 'sine',
+      periodSec: 14.0,
+      baseTemp: 230,
+      amplitude: 215,
+      minTemp: 0,
+      maxTemp: 900,
+      phaseOffset: 0,
+      warningWindowSec: 2.0,
+      inversionPulse: Object.freeze({
+        firstAtSec: 4.0,
+        intervalSec: 7.0,
+        durationSec: 2.1,
+        warningSec: 1.4,
+        flashTemp: 0,
+        backlashThreshold: 0.72,
+        pressurePenalty: 0.38,
+        volumePenalty: 0.22,
+      }),
+    }),
+    ring: Object.freeze({
+      coreRadiusNorm: DEFAULT_CORE_RADIUS_NORM,
+      sectorCount: DEFAULT_SECTOR_COUNT,
+      snapStepDeg: DEFAULT_SNAP_STEP_DEG,
+      lanes: DEFAULT_RING_LANES,
+      conduits: LEVEL_06_CONDUITS,
+    }),
+    bellows: LEVEL_06_BELLOWS,
+    hearths: LEVEL_06_HEARTHS,
+    emitters: LEVEL_06_EMITTERS,
   }),
 ]);
 

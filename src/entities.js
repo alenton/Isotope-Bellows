@@ -1143,6 +1143,7 @@ export function createEmptyWorldState(levelConfig = null) {
     emitters,
     transfers: [],
     blockedTransfers: [],
+    inversionBacklashIds: [],
     particles: [],
   };
 }

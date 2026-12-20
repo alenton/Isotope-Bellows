@@ -371,8 +371,16 @@ export class CyclotronRenderer {
     let glowAlpha = palette.glowAlpha * (0.65 + pulse * 0.35);
     if (state === 'PLAYING' && cycle) {
       const waveMag = Math.abs(cycle.waveValue);
-      glowRgb = cycle.phase === 'EXPANSION' ? '255, 138, 42' : '64, 184, 255';
-      glowAlpha = 0.08 + waveMag * 0.14 + (cycle.isWarning ? pulse * 0.06 : 0);
+      if (cycle.isInverted) {
+        glowRgb = '162, 108, 255';
+        glowAlpha = 0.24 + pulse * 0.09;
+      } else if (cycle.inversionWarning) {
+        glowRgb = '186, 128, 255';
+        glowAlpha = 0.14 + pulse * 0.1;
+      } else {
+        glowRgb = cycle.phase === 'EXPANSION' ? '255, 138, 42' : '64, 184, 255';
+        glowAlpha = 0.08 + waveMag * 0.14 + (cycle.isWarning ? pulse * 0.06 : 0);
+      }
     }
 
     const bgGrad = ctx.createRadialGradient(
@@ -1002,7 +1010,11 @@ export class CyclotronRenderer {
   _drawActiveCoreReticle(ctx, metrics, fallbackRgb, cycle, ambientTemp, pulse) {
     const coreR = metrics.coreRadiusPx * 0.78;
     const isExpansion = !cycle || cycle.phase === 'EXPANSION';
-    const phaseRgb = cycle ? (isExpansion ? '255, 146, 52' : '74, 192, 255') : fallbackRgb;
+    const isInv = Boolean(cycle?.isInverted);
+    const isInvWarn = Boolean(cycle?.inversionWarning);
+    const phaseRgb = cycle
+      ? (isInv ? '176, 122, 255' : isInvWarn ? '210, 148, 255' : isExpansion ? '255, 146, 52' : '74, 192, 255')
+      : fallbackRgb;
     const warnAlpha = cycle?.isWarning ? 0.12 + pulse * 0.16 : 0;
 
     // Subtle warning rim around reactor well before phase flip
@@ -1036,7 +1048,9 @@ export class CyclotronRenderer {
     ctx.textBaseline = 'middle';
 
     // Phase name
-    const phaseLabel = cycle ? (isExpansion ? 'EXPANSION' : 'CONTRACTION') : 'RING ACTIVE';
+    const phaseLabel = cycle
+      ? (isInv ? 'INVERSION' : isInvWarn ? 'INV WARN' : isExpansion ? 'EXPANSION' : 'CONTRACTION')
+      : 'RING ACTIVE';
     const smallSize = Math.max(7, Math.min(8.5, Math.round(coreR * 0.19)));
     ctx.font = `700 ${smallSize}px ${MONO_FONT}`;
     ctx.fillStyle = `rgba(${phaseRgb}, 0.98)`;
@@ -2161,7 +2175,13 @@ export class CyclotronRenderer {
     const cycle = world.ambientCycle;
     if (cycle && waveY + waveH < this.height - 16) {
       const isExp = cycle.phase === 'EXPANSION';
-      const phaseRgb = isExp ? '255, 146, 52' : '74, 192, 255';
+      const phaseRgb = cycle.isInverted
+        ? '176, 122, 255'
+        : cycle.inversionWarning
+          ? '210, 148, 255'
+          : isExp
+            ? '255, 146, 52'
+            : '74, 192, 255';
       this._drawRailFrame(ctx, rightX, waveY, panelW, waveH, 'AMBIENT // WAVEFORM');
 
       const ox = rightX + 12;
@@ -2175,7 +2195,11 @@ export class CyclotronRenderer {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillStyle = `rgba(${phaseRgb}, 0.98)`;
-      ctx.fillText(cycle.phase, ox, waveY + 26);
+      ctx.fillText(
+        cycle.isInverted ? 'INVERSION!' : cycle.inversionWarning ? 'INV WARN' : cycle.phase,
+        ox,
+        waveY + 26,
+      );
 
       ctx.textAlign = 'right';
       ctx.fillStyle = '#e6eff6';

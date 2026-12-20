@@ -178,6 +178,10 @@ body {
   color: #6bc6ff;
 }
 
+.cycle-badge[data-phase="INVERSION"] {
+  color: #c596ff;
+}
+
 .cycle-badge[data-warning="true"] {
   animation: cyclePulse 520ms ease-in-out infinite alternate;
 }

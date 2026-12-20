@@ -522,6 +522,20 @@ export function createAmbientCycleState(config = null) {
   const maxTemp = Math.max(minTemp, config?.maxTemp ?? AMBIENT_CONSTANTS.MAX_AMBIENT_TEMP);
   const phaseOffset = (((config?.phaseOffset ?? 0) % 1) + 1) % 1;
   const warningWindowSec = Math.max(0, config?.warningWindowSec ?? AMBIENT_CONSTANTS.WARNING_WINDOW_SEC);
+  const rawInv = config?.inversionPulse || null;
+  const inversionPulse = rawInv
+    ? {
+        intervalSec: Math.max(3, rawInv.intervalSec ?? 12.0),
+        durationSec: Math.max(0.5, rawInv.durationSec ?? 2.1),
+        warningSec: Math.max(0.3, rawInv.warningSec ?? 1.4),
+        flashTemp: rawInv.flashTemp ?? minTemp,
+        backlashThreshold: clamp(rawInv.backlashThreshold ?? 0.72, 0.3, 0.98),
+        pressurePenalty: clamp(rawInv.pressurePenalty ?? 0.38, 0.05, 0.9),
+        volumePenalty: clamp(rawInv.volumePenalty ?? 0.22, 0, 0.8),
+        nextAtSec: Math.max(1, rawInv.firstAtSec ?? rawInv.intervalSec ?? 4.0),
+        remainingSec: 0,
+      }
+    : null;
 
   const state = {
     waveform,
@@ -532,6 +546,7 @@ export function createAmbientCycleState(config = null) {
     maxTemp,
     phaseOffset,
     warningWindowSec,
+    inversionPulse,
     elapsed: 0,
     phaseProgress: phaseOffset,
     waveValue: 0,
@@ -541,6 +556,10 @@ export function createAmbientCycleState(config = null) {
     timeToNextPhase: periodSec * 0.5,
     isWarning: false,
     phaseFlipped: false,
+    isInverted: false,
+    inversionWarning: false,
+    inversionTriggered: false,
+    inversionCount: 0,
     cycleIndex: 0,
   };
 
@@ -551,24 +570,71 @@ export function createAmbientCycleState(config = null) {
 function _syncAmbientCycleDerived(cycle, detectFlip) {
   const totalPeriods = cycle.elapsed / cycle.periodSec + cycle.phaseOffset;
   const progress = ((totalPeriods % 1) + 1) % 1;
-  const waveValue = sampleAmbientWave(cycle.waveform, progress);
-  const nextPhase = progress < 0.5 ? 'EXPANSION' : 'CONTRACTION';
+  const baseWave = sampleAmbientWave(cycle.waveform, progress);
+  const basePhase = progress < 0.5 ? 'EXPANSION' : 'CONTRACTION';
   const halfProgress = progress < 0.5 ? progress : progress - 0.5;
-  const timeToNextPhase = Math.max(0, (0.5 - halfProgress) * cycle.periodSec);
+  const baseTimeToFlip = Math.max(0, (0.5 - halfProgress) * cycle.periodSec);
 
-  cycle.phaseFlipped = detectFlip && nextPhase !== cycle.phase;
+  const prevPhase = cycle.phase;
+  let effectivePhase = basePhase;
+  let effectiveWave = baseWave;
+  let effectiveTemp = clamp(cycle.baseTemp + baseWave * cycle.amplitude, cycle.minTemp, cycle.maxTemp);
+  let effectiveTimeToFlip = baseTimeToFlip;
+
+  cycle.inversionTriggered = false;
+  cycle.inversionWarning = false;
+
+  const inv = cycle.inversionPulse;
+  if (inv) {
+    if (inv.remainingSec > 0) {
+      effectivePhase = 'CONTRACTION';
+      effectiveWave = -1;
+      effectiveTemp = clamp(inv.flashTemp, cycle.minTemp, cycle.maxTemp);
+      effectiveTimeToFlip = inv.remainingSec;
+      cycle.isInverted = true;
+    } else {
+      cycle.isInverted = false;
+      if (detectFlip && cycle.elapsed >= inv.nextAtSec) {
+        if (basePhase === 'EXPANSION') {
+          // Trigger sudden Flash-Contraction pulse during Expansion!
+          inv.remainingSec = inv.durationSec;
+          inv.nextAtSec = cycle.elapsed + inv.intervalSec;
+          effectivePhase = 'CONTRACTION';
+          effectiveWave = -1;
+          effectiveTemp = clamp(inv.flashTemp, cycle.minTemp, cycle.maxTemp);
+          effectiveTimeToFlip = inv.durationSec;
+          cycle.isInverted = true;
+          cycle.inversionTriggered = true;
+          cycle.inversionCount += 1;
+        } else {
+          // Wait quietly until next Expansion window before arming next inversion
+          inv.nextAtSec = cycle.elapsed + Math.max(0.25, baseTimeToFlip + 0.8);
+        }
+      } else if (basePhase === 'EXPANSION') {
+        const untilInv = inv.nextAtSec - cycle.elapsed;
+        if (untilInv > 0 && untilInv <= inv.warningSec) {
+          cycle.inversionWarning = true;
+        }
+      }
+    }
+  } else {
+    cycle.isInverted = false;
+  }
+
+  cycle.phaseFlipped = detectFlip && effectivePhase !== prevPhase;
   cycle.phaseProgress = progress;
   cycle.phaseProgressLocal = clamp(halfProgress * 2, 0, 1);
-  cycle.waveValue = waveValue;
-  cycle.phase = nextPhase;
+  cycle.waveValue = effectiveWave;
+  cycle.phase = effectivePhase;
   cycle.cycleIndex = Math.floor(totalPeriods);
-  cycle.ambientTemp = clamp(cycle.baseTemp + waveValue * cycle.amplitude, cycle.minTemp, cycle.maxTemp);
-  cycle.timeToNextPhase = timeToNextPhase;
-  cycle.isWarning = timeToNextPhase <= cycle.warningWindowSec;
+  cycle.ambientTemp = effectiveTemp;
+  cycle.timeToNextPhase = effectiveTimeToFlip;
+  cycle.isWarning = cycle.inversionWarning || effectiveTimeToFlip <= cycle.warningWindowSec;
 }
 
 /**
  * Advance the global ambient Expansion/Contraction cycle and synchronize `world.ambientTemp`.
+ * Applies bladder backlash punishment when a sudden Thermal Inversion Pulse fires.
  * @param {object} world
  * @param {number} dt Fixed timestep in seconds.
  */
@@ -576,9 +642,28 @@ export function stepAmbientCycle(world, dt) {
   const cycle = world.ambientCycle;
   if (!cycle || !Number.isFinite(dt) || dt <= 0) return;
 
+  if (cycle.inversionPulse && cycle.inversionPulse.remainingSec > 0) {
+    cycle.inversionPulse.remainingSec = Math.max(0, cycle.inversionPulse.remainingSec - dt);
+  }
+
   cycle.elapsed += dt;
   _syncAmbientCycleDerived(cycle, true);
   world.ambientTemp = cycle.ambientTemp;
+
+  // Thermal Inversion backlash vents over-compressed bladders!
+  if (cycle.inversionTriggered && Array.isArray(world.bellows)) {
+    const inv = cycle.inversionPulse;
+    world.inversionBacklashIds = [];
+    for (const bellows of world.bellows) {
+      if (bellows.getPressureRatio() >= inv.backlashThreshold || bellows.compression >= 0.88) {
+        bellows.pressure *= (1 - inv.pressurePenalty);
+        bellows.volume = Math.max(0, bellows.volume - bellows.maxVolume * inv.volumePenalty);
+        world.inversionBacklashIds.push(bellows.id);
+      }
+    }
+  } else if (Array.isArray(world.inversionBacklashIds) && world.inversionBacklashIds.length > 0) {
+    world.inversionBacklashIds.length = 0;
+  }
 }
 
 /**

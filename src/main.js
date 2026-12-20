@@ -951,6 +951,17 @@ class GameApp {
         this.audio.playPhaseShiftAlarm(this.world.ambientCycle.phase);
         this.renderer.triggerPhaseFlipPulse(this.world.ambientCycle.phase);
       }
+      if (this.world.ambientCycle?.inversionTriggered && this.world.inversionBacklashIds?.length > 0) {
+        for (const id of this.world.inversionBacklashIds) {
+          const rig = this.world.bellows.find((b) => b.id === id);
+          if (rig) {
+            this.renderer.spawnCompressionShockwave(rig, 1.0);
+            const rx = Math.cos(rig.angleRad) * rig.radiusNorm;
+            const ry = Math.sin(rig.angleRad) * rig.radiusNorm;
+            this.renderer.spawnEmberBurst(rx, ry, 8, 'frost', 85);
+          }
+        }
+      }
       this.accumulator -= PHYSICS_CONSTANTS.FIXED_DT;
 
       if (this._checkEndConditions()) {
@@ -966,10 +977,11 @@ class GameApp {
 
     const cycle = this.world.ambientCycle;
     if (cycle) {
-      const code = cycle.phase === 'EXPANSION' ? 'EXP' : 'CON';
+      const code = cycle.isInverted ? 'INV' : cycle.phase === 'EXPANSION' ? 'EXP' : 'CON';
+      const uiPhase = cycle.isInverted ? 'INVERSION' : cycle.phase;
       this._setCycleReadout(
         `${code} ${Math.round(cycle.ambientTemp)}°K`,
-        cycle.phase,
+        uiPhase,
         cycle.isWarning,
       );
     }
