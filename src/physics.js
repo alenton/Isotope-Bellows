@@ -32,6 +32,16 @@ export const THERMAL_CONSTANTS = Object.freeze({
   REFERENCE_DISTANCE_NORM: 0.48,
 });
 
+export const AMBIENT_CONSTANTS = Object.freeze({
+  DEFAULT_WAVEFORM: 'sine',
+  DEFAULT_PERIOD_SEC: 16.0,
+  DEFAULT_BASE_TEMP: 220,
+  DEFAULT_AMPLITUDE: 220,
+  MIN_AMBIENT_TEMP: 0,
+  MAX_AMBIENT_TEMP: 900,
+  WARNING_WINDOW_SEC: 2.0,
+});
+
 const DEG_TO_RAD = Math.PI / 180;
 const TWO_PI = Math.PI * 2;
 
@@ -277,12 +287,101 @@ export function stepThermalTransfer(world, dt) {
 }
 
 /**
+ * Sample a normalized oscillation waveform in [-1, +1] at phase progress [0, 1).
+ * First half [0, 0.5) represents Expansion (>= 0); second half [0.5, 1) Contraction (< 0).
+ * @param {'sine' | 'square'} waveform
+ * @param {number} phaseProgress Normalized position within one full period [0, 1).
+ * @returns {number}
+ */
+export function sampleAmbientWave(waveform, phaseProgress) {
+  const u = ((phaseProgress % 1) + 1) % 1;
+  if (waveform === 'square') {
+    return u < 0.5 ? 1 : -1;
+  }
+  return Math.sin(u * TWO_PI);
+}
+
+/**
+ * Create a clean ambient Expansion/Contraction cycle state object.
+ * @param {object | null} [config]
+ */
+export function createAmbientCycleState(config = null) {
+  const waveform = config?.waveform === 'square' ? 'square' : 'sine';
+  const periodSec = Math.max(1, config?.periodSec ?? AMBIENT_CONSTANTS.DEFAULT_PERIOD_SEC);
+  const baseTemp = config?.baseTemp ?? AMBIENT_CONSTANTS.DEFAULT_BASE_TEMP;
+  const amplitude = Math.max(0, config?.amplitude ?? AMBIENT_CONSTANTS.DEFAULT_AMPLITUDE);
+  const minTemp = config?.minTemp ?? AMBIENT_CONSTANTS.MIN_AMBIENT_TEMP;
+  const maxTemp = Math.max(minTemp, config?.maxTemp ?? AMBIENT_CONSTANTS.MAX_AMBIENT_TEMP);
+  const phaseOffset = (((config?.phaseOffset ?? 0) % 1) + 1) % 1;
+  const warningWindowSec = Math.max(0, config?.warningWindowSec ?? AMBIENT_CONSTANTS.WARNING_WINDOW_SEC);
+
+  const state = {
+    waveform,
+    periodSec,
+    baseTemp,
+    amplitude,
+    minTemp,
+    maxTemp,
+    phaseOffset,
+    warningWindowSec,
+    elapsed: 0,
+    phaseProgress: phaseOffset,
+    waveValue: 0,
+    phase: 'EXPANSION',
+    phaseProgressLocal: 0,
+    ambientTemp: baseTemp,
+    timeToNextPhase: periodSec * 0.5,
+    isWarning: false,
+    phaseFlipped: false,
+    cycleIndex: 0,
+  };
+
+  _syncAmbientCycleDerived(state, false);
+  return state;
+}
+
+function _syncAmbientCycleDerived(cycle, detectFlip) {
+  const totalPeriods = cycle.elapsed / cycle.periodSec + cycle.phaseOffset;
+  const progress = ((totalPeriods % 1) + 1) % 1;
+  const waveValue = sampleAmbientWave(cycle.waveform, progress);
+  const nextPhase = progress < 0.5 ? 'EXPANSION' : 'CONTRACTION';
+  const halfProgress = progress < 0.5 ? progress : progress - 0.5;
+  const timeToNextPhase = Math.max(0, (0.5 - halfProgress) * cycle.periodSec);
+
+  cycle.phaseFlipped = detectFlip && nextPhase !== cycle.phase;
+  cycle.phaseProgress = progress;
+  cycle.phaseProgressLocal = clamp(halfProgress * 2, 0, 1);
+  cycle.waveValue = waveValue;
+  cycle.phase = nextPhase;
+  cycle.cycleIndex = Math.floor(totalPeriods);
+  cycle.ambientTemp = clamp(cycle.baseTemp + waveValue * cycle.amplitude, cycle.minTemp, cycle.maxTemp);
+  cycle.timeToNextPhase = timeToNextPhase;
+  cycle.isWarning = timeToNextPhase <= cycle.warningWindowSec;
+}
+
+/**
+ * Advance the global ambient Expansion/Contraction cycle and synchronize `world.ambientTemp`.
+ * @param {object} world
+ * @param {number} dt Fixed timestep in seconds.
+ */
+export function stepAmbientCycle(world, dt) {
+  const cycle = world.ambientCycle;
+  if (!cycle || !Number.isFinite(dt) || dt <= 0) return;
+
+  cycle.elapsed += dt;
+  _syncAmbientCycleDerived(cycle, true);
+  world.ambientTemp = cycle.ambientTemp;
+}
+
+/**
  * Advance simulation physics by one fixed timestep.
  * @param {object} world
  * @param {number} dt Fixed delta time in seconds.
  */
 export function stepPhysics(world, dt) {
   world.cycleTime += dt;
+
+  stepAmbientCycle(world, dt);
 
   if (Array.isArray(world.bellows)) {
     for (const bellows of world.bellows) {

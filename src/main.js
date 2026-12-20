@@ -36,6 +36,7 @@ function getDomRefs() {
     stageWrap,
     canvas,
     stateBadge: document.getElementById('hud-state-badge'),
+    cycleText: document.getElementById('hud-cycle'),
     sectorText: document.getElementById('hud-sector'),
     fpsText: document.getElementById('hud-fps'),
     dtText: document.getElementById('hud-dt'),
@@ -79,6 +80,7 @@ class GameApp {
     this.fpsFrameCount = 0;
     this.smoothedDtMs = PHYSICS_CONSTANTS.FIXED_DT * 1000;
     this.lastHudClock = '';
+    this.lastCycleText = '';
 
     // Pointer hover & bellows interaction state in logical canvas coordinates
     this.pointer = { active: false, x: 0, y: 0, downX: 0, downY: 0, id: null };
@@ -186,6 +188,7 @@ class GameApp {
     this.accumulator = 0;
     this.runElapsed = 0;
     this.lastHudClock = '';
+    this.lastCycleText = '';
     this.setState(GAME_STATES.PLAYING);
     if (this.pointer.active) {
       this._updateHoverState();
@@ -216,6 +219,7 @@ class GameApp {
       this.hoveredBellows = null;
       this.hoveredHearth = null;
       this._setPolarReadout('POLAR --');
+      this._setCycleReadout('STANDBY', 'STANDBY', false);
     } else if (this.pointer.active) {
       this._updateHoverState();
     }
@@ -235,6 +239,10 @@ class GameApp {
 
     if (this.dom.sectorText) {
       this.dom.sectorText.textContent = `${level.code} / ${totalLevels}`;
+    }
+
+    if (state !== GAME_STATES.PLAYING) {
+      this._setCycleReadout('STANDBY', 'STANDBY', false);
     }
 
     for (const button of this.dom.debugButtons) {
@@ -580,6 +588,17 @@ class GameApp {
     }
   }
 
+  _setCycleReadout(text, phase, isWarning) {
+    const el = this.dom.cycleText;
+    if (!el) return;
+    if (text !== this.lastCycleText) {
+      this.lastCycleText = text;
+      el.textContent = text;
+    }
+    el.dataset.phase = phase;
+    el.dataset.warning = isWarning ? 'true' : 'false';
+  }
+
   _handleVisibilityChange() {
     if (document.hidden) {
       this._releaseAllInputs();
@@ -665,6 +684,16 @@ class GameApp {
     if (formattedClock !== this.lastHudClock && this.dom.elapsedText) {
       this.lastHudClock = formattedClock;
       this.dom.elapsedText.textContent = formattedClock;
+    }
+
+    const cycle = this.world.ambientCycle;
+    if (cycle) {
+      const code = cycle.phase === 'EXPANSION' ? 'EXP' : 'CON';
+      this._setCycleReadout(
+        `${code} ${Math.round(cycle.ambientTemp)}°K`,
+        cycle.phase,
+        cycle.isWarning,
+      );
     }
 
     // Keep live bellows or hearth telemetry fresh while hovered/dragging/idle

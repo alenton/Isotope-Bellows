@@ -136,9 +136,18 @@ export class CyclotronRenderer {
       ? 0.65
       : 0.5 + 0.5 * Math.sin(stateElapsed * (state === 'GAME_OVER' ? 4.4 : 1.7));
 
-    // 1. Base chamber fill & state-tinted ambient illumination
+    // 1. Base chamber fill & state/ambient-cycle-tinted illumination
     ctx.fillStyle = '#070a0d';
     ctx.fillRect(0, 0, width, height);
+
+    const cycle = world.ambientCycle;
+    let glowRgb = palette.primary;
+    let glowAlpha = palette.glowAlpha * (0.65 + pulse * 0.35);
+    if (state === 'PLAYING' && cycle) {
+      const waveMag = Math.abs(cycle.waveValue);
+      glowRgb = cycle.phase === 'EXPANSION' ? '255, 138, 42' : '64, 184, 255';
+      glowAlpha = 0.08 + waveMag * 0.14 + (cycle.isWarning ? pulse * 0.06 : 0);
+    }
 
     const bgGrad = ctx.createRadialGradient(
       cx,
@@ -148,10 +157,7 @@ export class CyclotronRenderer {
       cy,
       Math.max(width, height) * 0.64,
     );
-    bgGrad.addColorStop(
-      0,
-      `rgba(${palette.primary}, ${(palette.glowAlpha * (0.65 + pulse * 0.35)).toFixed(3)})`,
-    );
+    bgGrad.addColorStop(0, `rgba(${glowRgb}, ${glowAlpha.toFixed(3)})`);
     bgGrad.addColorStop(0.45, 'rgba(13, 22, 31, 0.54)');
     bgGrad.addColorStop(1, 'rgba(7, 10, 13, 0)');
     ctx.fillStyle = bgGrad;
@@ -173,7 +179,7 @@ export class CyclotronRenderer {
     this._drawDynamicCalibrationArcs(ctx, outerRadius, palette.primary, palette.secondary, pulse);
 
     if (state === 'PLAYING') {
-      this._drawActiveCoreReticle(ctx, metrics, palette.primary, world.cycleTime, world.ambientTemp, pulse);
+      this._drawActiveCoreReticle(ctx, metrics, palette.primary, world.ambientCycle, world.ambientTemp, pulse);
     } else {
       this._drawStandbyCore(ctx, metrics.coreRadiusPx * 0.66, palette.primary, pulse);
     }
@@ -185,7 +191,7 @@ export class CyclotronRenderer {
 
     // Linked volatile isotope hearths mounted on L0:HEARTH
     if (Array.isArray(world.hearths) && world.hearths.length > 0) {
-      this._drawHearths(ctx, metrics, world.hearths, state, pulse);
+      this._drawHearths(ctx, metrics, world.hearths, state, pulse, world.ambientTemp, world.ambientCycle);
     }
 
     // Half-life bellows assemblies mounted on L2:BELLOWS
@@ -660,33 +666,97 @@ export class CyclotronRenderer {
     ctx.stroke();
   }
 
-  _drawActiveCoreReticle(ctx, metrics, primaryRgb, cycleTime, ambientTemp, pulse) {
-    const coreR = metrics.coreRadiusPx * 0.74;
+  _drawActiveCoreReticle(ctx, metrics, fallbackRgb, cycle, ambientTemp, pulse) {
+    const coreR = metrics.coreRadiusPx * 0.78;
+    const isExpansion = !cycle || cycle.phase === 'EXPANSION';
+    const phaseRgb = cycle ? (isExpansion ? '255, 146, 52' : '74, 192, 255') : fallbackRgb;
+    const warnAlpha = cycle?.isWarning ? 0.12 + pulse * 0.16 : 0;
+
+    // Subtle warning rim around reactor well before phase flip
+    if (cycle?.isWarning) {
+      ctx.beginPath();
+      ctx.arc(0, 0, coreR + 6, 0, TWO_PI);
+      ctx.strokeStyle = `rgba(${phaseRgb}, ${(0.25 + pulse * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
 
     ctx.beginPath();
     ctx.arc(0, 0, coreR, 0, TWO_PI);
-    ctx.fillStyle = `rgba(${primaryRgb}, ${(0.08 + pulse * 0.07).toFixed(3)})`;
+    ctx.fillStyle = `rgba(${phaseRgb}, ${(0.08 + pulse * 0.05 + warnAlpha).toFixed(3)})`;
     ctx.fill();
-    ctx.strokeStyle = `rgba(${primaryRgb}, 0.75)`;
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(54, 78, 100, 0.7)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
+
+    // Phase progress arc tracing elapsed half-cycle around the reactor core
+    if (cycle) {
+      const startA = -Math.PI * 0.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, coreR, startA, startA + TWO_PI * cycle.phaseProgressLocal);
+      ctx.strokeStyle = `rgba(${phaseRgb}, 0.92)`;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const titleSize = Math.max(9, Math.min(11, Math.round(metrics.outerRadius * 0.04)));
-    ctx.font = `700 ${titleSize}px ${MONO_FONT}`;
-    ctx.fillStyle = 'rgba(230, 239, 246, 0.92)';
-    ctx.fillText('RING ACTIVE', 0, -10);
 
-    const subSize = Math.max(8, titleSize - 1);
-    ctx.font = `600 ${subSize}px ${MONO_FONT}`;
-    ctx.fillStyle = `rgba(${primaryRgb}, 0.9)`;
-    ctx.fillText(`T+${cycleTime.toFixed(1)}S`, 0, 2);
+    // Phase name
+    const phaseLabel = cycle ? (isExpansion ? 'EXPANSION' : 'CONTRACTION') : 'RING ACTIVE';
+    const smallSize = Math.max(7, Math.min(8.5, Math.round(coreR * 0.19)));
+    ctx.font = `700 ${smallSize}px ${MONO_FONT}`;
+    ctx.fillStyle = `rgba(${phaseRgb}, 0.98)`;
+    ctx.fillText(phaseLabel, 0, -coreR * 0.42);
 
-    if (Number.isFinite(ambientTemp)) {
-      ctx.font = `500 ${Math.max(7, subSize - 1)}px ${MONO_FONT}`;
-      ctx.fillStyle = 'rgba(122, 200, 238, 0.78)';
-      ctx.fillText(`AMB ${Math.round(ambientTemp)}°K`, 0, 14);
+    // Live ambient temperature readout
+    const tempSize = Math.max(8, Math.min(11, Math.round(coreR * 0.23)));
+    ctx.font = `700 ${tempSize}px ${MONO_FONT}`;
+    ctx.fillStyle = 'rgba(234, 242, 248, 0.95)';
+    ctx.fillText(`${Math.round(ambientTemp ?? 0)}°K`, 0, -coreR * 0.14);
+
+    // Miniature oscilloscope wave curve (sine or square)
+    if (cycle) {
+      const oscW = coreR * 1.12;
+      const oscH = coreR * 0.26;
+      const oscY = coreR * 0.18;
+      const leftX = -oscW * 0.5;
+
+      // Zero axis line
+      ctx.beginPath();
+      ctx.moveTo(leftX, oscY);
+      ctx.lineTo(leftX + oscW, oscY);
+      ctx.strokeStyle = 'rgba(130, 162, 188, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Waveform path
+      ctx.beginPath();
+      const samples = 28;
+      for (let i = 0; i <= samples; i += 1) {
+        const u = i / samples;
+        const val = cycle.waveform === 'square' ? (u < 0.5 ? 1 : -1) : Math.sin(u * TWO_PI);
+        const px = leftX + u * oscW;
+        const py = oscY - val * (oscH * 0.5);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = `rgba(${phaseRgb}, 0.72)`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Live phase cursor dot
+      const dotX = leftX + cycle.phaseProgress * oscW;
+      const dotY = oscY - cycle.waveValue * (oscH * 0.5);
+      ctx.beginPath();
+      ctx.arc(dotX, dotY, 2.4, 0, TWO_PI);
+      ctx.fillStyle = '#f6fbff';
+      ctx.fill();
+
+      // Countdown to next phase flip
+      ctx.font = `600 ${Math.max(6.5, smallSize - 0.5)}px ${MONO_FONT}`;
+      ctx.fillStyle = cycle.isWarning ? `rgba(${phaseRgb}, 0.98)` : 'rgba(154, 182, 204, 0.78)';
+      ctx.fillText(`FLIP ${cycle.timeToNextPhase.toFixed(1)}S`, 0, coreR * 0.5);
     }
   }
 
@@ -1148,7 +1218,7 @@ export class CyclotronRenderer {
     }
   }
 
-  _drawHearths(ctx, metrics, hearths, state, pulse) {
+  _drawHearths(ctx, metrics, hearths, state, pulse, ambientTemp = null, ambientCycle = null) {
     const { outerRadius } = metrics;
     const isPlaying = state === 'PLAYING';
     const arcStart = 135 * DEG_TO_RAD;
@@ -1225,6 +1295,22 @@ export class CyclotronRenderer {
       ctx.strokeStyle = 'rgba(46, 230, 155, 0.42)';
       ctx.lineWidth = 6.5;
       ctx.stroke();
+
+      // Ambient cycle floor/ceiling pull tick on the temperature arc
+      if (Number.isFinite(ambientTemp)) {
+        const ambRatio = Math.max(
+          0,
+          Math.min(1, (ambientTemp - hearth.minTemp) / (hearth.maxTemp - hearth.minTemp)),
+        );
+        const ambAngle = arcStart + arcSweep * ambRatio;
+        const ambRgb = ambientCycle?.phase === 'EXPANSION' ? '255, 146, 52' : '74, 192, 255';
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ambAngle) * (gaugeR - 5), Math.sin(ambAngle) * (gaugeR - 5));
+        ctx.lineTo(Math.cos(ambAngle) * (gaugeR + 2.5), Math.sin(ambAngle) * (gaugeR + 2.5));
+        ctx.strokeStyle = `rgba(${ambRgb}, 0.9)`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
 
       // Active temperature sweep fill
       if (tempRatio > 0.005) {

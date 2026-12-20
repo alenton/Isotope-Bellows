@@ -165,6 +165,32 @@ body {
   color: var(--accent-red);
 }
 
+.cycle-badge {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.cycle-badge[data-phase="EXPANSION"] {
+  color: var(--accent-amber);
+}
+
+.cycle-badge[data-phase="CONTRACTION"] {
+  color: #6bc6ff;
+}
+
+.cycle-badge[data-warning="true"] {
+  animation: cyclePulse 520ms ease-in-out infinite alternate;
+}
+
+@keyframes cyclePulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 /* Canvas Stage ------------------------------------------------------------- */
 
 #stage-wrap {
@@ -607,5 +633,9 @@ body {
   .debug-btn,
   .playing-hint {
     transition: none;
+  }
+
+  .cycle-badge[data-warning="true"] {
+    animation: none;
   }
 }

@@ -13,6 +13,7 @@ import {
   THERMAL_CONSTANTS,
   applyHalfLifeDecay,
   clamp,
+  createAmbientCycleState,
   integrateTemperature,
 } from './physics.js';
 
@@ -894,12 +895,17 @@ export function createEmptyWorldState(levelConfig = null) {
     bellows[0].isSelected = true;
   }
   const hearths = (levelConfig?.hearths || []).map((cfg) => new Hearth(cfg, ring));
+  const ambientCycle = createAmbientCycleState(levelConfig?.ambientCycle || null);
+  const ambientTemp = levelConfig?.ambientCycle
+    ? ambientCycle.ambientTemp
+    : (levelConfig?.ambientTemp ?? THERMAL_CONSTANTS.BASE_AMBIENT_TEMP);
 
   return {
     level: levelConfig,
     ring,
     cycleTime: 0,
-    ambientTemp: levelConfig?.ambientTemp ?? THERMAL_CONSTANTS.BASE_AMBIENT_TEMP,
+    ambientCycle,
+    ambientTemp,
     bellows,
     nozzles: [],
     hearths,

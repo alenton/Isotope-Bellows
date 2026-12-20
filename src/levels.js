@@ -83,7 +83,16 @@ export const LEVEL_MANIFEST = Object.freeze([
     id: 1,
     code: '01',
     name: 'Calibration Ring',
-    ambientTemp: 180,
+    ambientCycle: Object.freeze({
+      waveform: 'sine',
+      periodSec: 16.0,
+      baseTemp: 220,
+      amplitude: 220,
+      minTemp: 0,
+      maxTemp: 900,
+      phaseOffset: 0,
+      warningWindowSec: 2.0,
+    }),
     ring: Object.freeze({
       coreRadiusNorm: DEFAULT_CORE_RADIUS_NORM,
       sectorCount: DEFAULT_SECTOR_COUNT,
