@@ -1838,6 +1838,23 @@ export class CyclotronRenderer {
       ctx.fillStyle = '#d4ff7c';
       ctx.fill();
 
+      // Orbital direction chevron showing CW vs CCW sweep trajectory
+      if (emitter.orbitSpeedRadPerSec !== 0) {
+        const dirSign = emitter.orbitSpeedRadPerSec >= 0 ? 1 : -1;
+        const tangentAngle = emitter.angleRad + dirSign * (Math.PI * 0.5);
+        const leadDist = nodeR + 6;
+        ctx.save();
+        ctx.rotate(tangentAngle);
+        ctx.beginPath();
+        ctx.moveTo(leadDist - 3.5, -3.5);
+        ctx.lineTo(leadDist + 2.5, 0);
+        ctx.lineTo(leadDist - 3.5, 3.5);
+        ctx.strokeStyle = 'rgba(212, 255, 124, 0.88)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.restore();
     }
   }

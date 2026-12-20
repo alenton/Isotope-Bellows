@@ -328,6 +328,117 @@ const LEVEL_03_EMITTERS = Object.freeze([
   }),
 ]);
 
+// ---------------------------------------------------------------------------
+// Level 4: Counter-Rotating Particle Sweeps
+// 3 symmetric hearths (0° / 120° / 240°) behind two overlapping emitters
+// orbiting in opposite directions at slightly asymmetric speeds (+24°/s, -28°/s).
+// ---------------------------------------------------------------------------
+const LEVEL_04_CONDUITS = Object.freeze([
+  Object.freeze({ id: 'N', bearingDeg: 0, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'SE', bearingDeg: 120, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'SW', bearingDeg: 240, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+]);
+
+const LEVEL_04_BELLOWS = Object.freeze([
+  Object.freeze({
+    id: 'B1',
+    keyIndex: 1,
+    laneIndex: 2,
+    bearingDeg: 0,
+    halfLifeSec: 2.1,
+    maxVolume: 1.0,
+    intakeRate: 0.72,
+    pressurePerVolume: 64,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+  Object.freeze({
+    id: 'B2',
+    keyIndex: 2,
+    laneIndex: 2,
+    bearingDeg: 120,
+    halfLifeSec: 2.0,
+    maxVolume: 1.0,
+    intakeRate: 0.72,
+    pressurePerVolume: 64,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+  Object.freeze({
+    id: 'B3',
+    keyIndex: 3,
+    laneIndex: 2,
+    bearingDeg: 240,
+    halfLifeSec: 2.1,
+    maxVolume: 1.0,
+    intakeRate: 0.72,
+    pressurePerVolume: 64,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+]);
+
+const LEVEL_04_HEARTHS = Object.freeze([
+  Object.freeze({
+    id: 'H1',
+    laneIndex: 0,
+    bearingDeg: 0,
+    linkedBellowsIds: Object.freeze(['B1']),
+    initialTemp: 580,
+    safeMin: 470,
+    safeMax: 730,
+    thermalMass: 1.25,
+    coolingCoeff: 0.21,
+  }),
+  Object.freeze({
+    id: 'H2',
+    laneIndex: 0,
+    bearingDeg: 120,
+    linkedBellowsIds: Object.freeze(['B2']),
+    initialTemp: 595,
+    safeMin: 475,
+    safeMax: 730,
+    thermalMass: 1.2,
+    coolingCoeff: 0.21,
+  }),
+  Object.freeze({
+    id: 'H3',
+    laneIndex: 0,
+    bearingDeg: 240,
+    linkedBellowsIds: Object.freeze(['B3']),
+    initialTemp: 575,
+    safeMin: 470,
+    safeMax: 725,
+    thermalMass: 1.28,
+    coolingCoeff: 0.21,
+  }),
+]);
+
+const LEVEL_04_EMITTERS = Object.freeze([
+  Object.freeze({
+    id: 'E1',
+    laneIndex: 1,
+    bearingDeg: 40,
+    orbitSpeedDegPerSec: 24,
+    spawnIntervalSec: 0.4,
+    segmentArcDeg: 13,
+    halfLifeSec: 1.75,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+  Object.freeze({
+    id: 'E2',
+    laneIndex: 1,
+    bearingDeg: 200,
+    orbitSpeedDegPerSec: -28,
+    spawnIntervalSec: 0.38,
+    segmentArcDeg: 12,
+    halfLifeSec: 1.65,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
@@ -422,6 +533,37 @@ export const LEVEL_MANIFEST = Object.freeze([
     hearths: LEVEL_03_HEARTHS,
     couplers: LEVEL_03_COUPLERS,
     emitters: LEVEL_03_EMITTERS,
+  }),
+  Object.freeze({
+    id: 4,
+    code: '04',
+    name: 'Counter-Rotating Sweeps',
+    subtitle: 'Opposing radioactive sweeps narrow your pumping windows — time each burst.',
+    tutorialMode: false,
+    stabilization: Object.freeze({
+      targetSec: 12.0,
+      decayRate: 0.4,
+    }),
+    ambientCycle: Object.freeze({
+      waveform: 'sine',
+      periodSec: 15.0,
+      baseTemp: 215,
+      amplitude: 210,
+      minTemp: 0,
+      maxTemp: 900,
+      phaseOffset: 0,
+      warningWindowSec: 2.0,
+    }),
+    ring: Object.freeze({
+      coreRadiusNorm: DEFAULT_CORE_RADIUS_NORM,
+      sectorCount: DEFAULT_SECTOR_COUNT,
+      snapStepDeg: DEFAULT_SNAP_STEP_DEG,
+      lanes: DEFAULT_RING_LANES,
+      conduits: LEVEL_04_CONDUITS,
+    }),
+    bellows: LEVEL_04_BELLOWS,
+    hearths: LEVEL_04_HEARTHS,
+    emitters: LEVEL_04_EMITTERS,
   }),
 ]);
 
