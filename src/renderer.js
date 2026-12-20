@@ -179,6 +179,7 @@ export class CyclotronRenderer {
     this._drawDynamicCalibrationArcs(ctx, outerRadius, palette.primary, palette.secondary, pulse);
 
     if (state === 'PLAYING') {
+      this._drawStabilizationRing(ctx, metrics, world.stabilization, pulse);
       this._drawActiveCoreReticle(ctx, metrics, palette.primary, world.ambientCycle, world.ambientTemp, pulse);
     } else {
       this._drawStandbyCore(ctx, metrics.coreRadiusPx * 0.66, palette.primary, pulse);
@@ -216,7 +217,12 @@ export class CyclotronRenderer {
 
     ctx.restore();
 
-    // 4. Interactive polar snap reticle during active play
+    // 4. Wide-viewport diegetic telemetry side rails (never overlaps ring on narrow screens)
+    if (state === 'PLAYING' && width >= 1020 && ring) {
+      this._drawTelemetryRails(ctx, world, pulse);
+    }
+
+    // 5. Interactive polar snap reticle during active play
     if (state === 'PLAYING' && ring && hoverSnap && hoverSnap.inBounds) {
       this._drawPolarSnapReticle(ctx, metrics, ring, hoverSnap, palette.secondary);
     }
@@ -681,6 +687,57 @@ export class CyclotronRenderer {
     ctx.stroke();
   }
 
+  _drawStabilizationRing(ctx, metrics, stab, pulse) {
+    if (!stab) return;
+    const ringR = metrics.outerRadius * 0.298;
+    const startA = -Math.PI * 0.5;
+    const accentRgb = stab.allSafe
+      ? '46, 230, 155'
+      : stab.isDraining
+        ? '255, 170, 43'
+        : '90, 130, 160';
+
+    // Recessed segmented track ring
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, TWO_PI);
+    ctx.strokeStyle = 'rgba(20, 32, 44, 0.9)';
+    ctx.lineWidth = 6.5;
+    ctx.stroke();
+
+    // 20 tick notches (5% increments)
+    for (let i = 0; i < 20; i += 1) {
+      const a = startA + (i / 20) * TWO_PI;
+      const major = i % 5 === 0;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * (ringR - (major ? 4.2 : 2.6)), Math.sin(a) * (ringR - (major ? 4.2 : 2.6)));
+      ctx.lineTo(Math.cos(a) * (ringR + (major ? 4.2 : 2.6)), Math.sin(a) * (ringR + (major ? 4.2 : 2.6)));
+      ctx.strokeStyle = major ? 'rgba(130, 170, 198, 0.5)' : 'rgba(72, 100, 124, 0.28)';
+      ctx.lineWidth = major ? 1.2 : 0.8;
+      ctx.stroke();
+    }
+
+    // Active stabilization fill arc
+    if (stab.ratio > 0.002) {
+      ctx.save();
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, startA, startA + TWO_PI * stab.ratio);
+      ctx.strokeStyle = `rgba(${accentRgb}, ${(stab.allSafe ? 0.88 : 0.65 + pulse * 0.2).toFixed(3)})`;
+      ctx.lineWidth = 4.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Subtle outer emerald shimmer when all hearths hold lock
+    if (stab.allSafe) {
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR + 5.5, 0, TWO_PI);
+      ctx.strokeStyle = `rgba(46, 230, 155, ${(0.22 + pulse * 0.34).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+  }
+
   _drawActiveCoreReticle(ctx, metrics, fallbackRgb, cycle, ambientTemp, pulse) {
     const coreR = metrics.coreRadiusPx * 0.78;
     const isExpansion = !cycle || cycle.phase === 'EXPANSION';
@@ -1135,14 +1192,32 @@ export class CyclotronRenderer {
       ctx.stroke();
     }
 
-    // 50% half-life marker tick bisecting the gauge
-    const midAngle = bellows.angleRad;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(midAngle) * (pRadius - 4.5), Math.sin(midAngle) * (pRadius - 4.5));
-    ctx.lineTo(Math.cos(midAngle) * (pRadius + 4.5), Math.sin(midAngle) * (pRadius + 4.5));
-    ctx.strokeStyle = 'rgba(230, 239, 246, 0.75)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
+    // 50% and 25% exponential half-life marker ticks (1*t½ and 2*t½)
+    for (const frac of [0.25, 0.5]) {
+      const tickAngle = startRad + spanRad * frac;
+      const isHalf = frac === 0.5;
+      ctx.beginPath();
+      ctx.moveTo(
+        Math.cos(tickAngle) * (pRadius - (isHalf ? 4.8 : 3.2)),
+        Math.sin(tickAngle) * (pRadius - (isHalf ? 4.8 : 3.2)),
+      );
+      ctx.lineTo(
+        Math.cos(tickAngle) * (pRadius + (isHalf ? 4.8 : 3.2)),
+        Math.sin(tickAngle) * (pRadius + (isHalf ? 4.8 : 3.2)),
+      );
+      ctx.strokeStyle = isHalf ? 'rgba(230, 239, 246, 0.85)' : 'rgba(164, 192, 214, 0.52)';
+      ctx.lineWidth = isHalf ? 1.3 : 1;
+      ctx.stroke();
+    }
+
+    // Predicted 1*t½ future pressure ghost pip (0.5 * current pressure)
+    if (pressureRatio > 0.08) {
+      const ghostAngle = startRad + spanRad * (pressureRatio * 0.5);
+      ctx.beginPath();
+      ctx.arc(Math.cos(ghostAngle) * pRadius, Math.sin(ghostAngle) * pRadius, 1.9, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(230, 239, 246, 0.72)';
+      ctx.fill();
+    }
 
     // 2. Thin bladder air volume refill arc beneath pressure arc
     const vRadius = outerRadius * 1.064;
@@ -1271,15 +1346,19 @@ export class CyclotronRenderer {
       ctx.save();
       ctx.translate(hx, hy);
 
-      // Subtle hover / active-intake halo
-      if ((isPlaying && hearth.isHovered) || hearth.incomingFlowRate > 0.05) {
-        const haloR = gaugeR + 6 + (hearth.incomingFlowRate > 0.05 ? pulse * 2.5 : 0);
+      // Subtle hover / active-intake / out-of-band warning halo
+      const nearCritical = tempRatio <= 0.18 || tempRatio >= 0.84;
+      if ((isPlaying && hearth.isHovered) || isAlert || hearth.incomingFlowRate > 0.05) {
+        const haloR = gaugeR + 6 + (isAlert || hearth.incomingFlowRate > 0.05 ? pulse * (nearCritical ? 4.2 : 2.5) : 0);
         ctx.beginPath();
         ctx.arc(0, 0, haloR, 0, TWO_PI);
-        ctx.strokeStyle = isPlaying && hearth.isHovered
+        const haloColor = isPlaying && hearth.isHovered
           ? 'rgba(57, 208, 255, 0.85)'
-          : `rgba(${coreRgb}, ${(0.22 + hearth.incomingFlowRate * 0.42).toFixed(3)})`;
-        ctx.lineWidth = isPlaying && hearth.isHovered ? 1.8 : 2;
+          : isAlert
+            ? `rgba(${stateRgb}, ${(0.28 + pulse * (nearCritical ? 0.58 : 0.36)).toFixed(3)})`
+            : `rgba(${coreRgb}, ${(0.22 + hearth.incomingFlowRate * 0.42).toFixed(3)})`;
+        ctx.strokeStyle = haloColor;
+        ctx.lineWidth = (isPlaying && hearth.isHovered) || nearCritical ? 2 : 1.6;
         ctx.stroke();
       }
 
@@ -1288,7 +1367,7 @@ export class CyclotronRenderer {
       ctx.arc(0, 0, gaugeR + 2.5, 0, TWO_PI);
       ctx.fillStyle = '#090f15';
       ctx.fill();
-      ctx.strokeStyle = isAlert ? `rgba(${stateRgb}, ${(0.55 + pulse * 0.35).toFixed(3)})` : 'rgba(72, 98, 122, 0.72)';
+      ctx.strokeStyle = isAlert ? `rgba(${stateRgb}, ${(0.55 + pulse * 0.35).toFixed(3)})` : 'rgba(46, 230, 155, 0.48)';
       ctx.lineWidth = 1.4;
       ctx.stroke();
 
@@ -1297,6 +1376,19 @@ export class CyclotronRenderer {
       ctx.arc(0, 0, gaugeR, arcStart, arcStart + arcSweep);
       ctx.strokeStyle = 'rgba(26, 38, 50, 0.95)';
       ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Critical Flameout (0-16%) and Meltdown (84-100%) danger endpoint bands
+      ctx.beginPath();
+      ctx.arc(0, 0, gaugeR, arcStart, arcStart + arcSweep * 0.16);
+      ctx.strokeStyle = 'rgba(110, 198, 255, 0.35)';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, gaugeR, arcStart + arcSweep * 0.84, arcStart + arcSweep);
+      ctx.strokeStyle = 'rgba(255, 71, 87, 0.44)';
+      ctx.lineWidth = 4.5;
       ctx.stroke();
 
       // Emerald safe target band directly on the arc track
@@ -1308,9 +1400,25 @@ export class CyclotronRenderer {
         arcStart + arcSweep * safe.min,
         arcStart + arcSweep * safe.max,
       );
-      ctx.strokeStyle = 'rgba(46, 230, 155, 0.42)';
+      ctx.strokeStyle = thermalState === 'SAFE' ? 'rgba(46, 230, 155, 0.56)' : 'rgba(46, 230, 155, 0.34)';
       ctx.lineWidth = 6.5;
       ctx.stroke();
+
+      // Projected drift ghost tick (~1.2s forward trend indicator)
+      if (Math.abs(hearth.heatRateNet) > 6) {
+        const projectedTemp = Math.max(
+          hearth.minTemp,
+          Math.min(hearth.maxTemp, hearth.temp + hearth.heatRateNet * 1.2),
+        );
+        const projRatio = (projectedTemp - hearth.minTemp) / (hearth.maxTemp - hearth.minTemp);
+        const projAngle = arcStart + arcSweep * projRatio;
+        ctx.beginPath();
+        ctx.arc(Math.cos(projAngle) * gaugeR, Math.sin(projAngle) * gaugeR, 2.2, 0, TWO_PI);
+        ctx.fillStyle = hearth.heatRateNet > 0
+          ? 'rgba(255, 200, 102, 0.72)'
+          : 'rgba(112, 204, 255, 0.72)';
+        ctx.fill();
+      }
 
       // Ambient cycle floor/ceiling pull tick on the temperature arc
       if (Number.isFinite(ambientTemp)) {
@@ -1521,5 +1629,290 @@ export class CyclotronRenderer {
 
       ctx.restore();
     }
+  }
+
+  _drawTelemetryRails(ctx, world, pulse) {
+    const padX = 16;
+    const panelW = Math.min(206, Math.floor((this.width - this.metrics.outerRadius * 2.42) * 0.5) - padX);
+    if (panelW < 156) return;
+
+    const topY = 20;
+
+    // --- LEFT RAIL: Bellows Half-Life Decay Bars ---
+    const bellows = world.bellows || [];
+    const rowH = 44;
+    const leftH = 30 + bellows.length * rowH + 8;
+    this._drawRailFrame(ctx, padX, topY, panelW, leftH, 'BELLOWS // HALF-LIFE');
+
+    for (let i = 0; i < bellows.length; i += 1) {
+      const b = bellows[i];
+      const ry = topY + 32 + i * rowH;
+      const barX = padX + 12;
+      const barW = panelW - 24;
+      const pRatio = b.getPressureRatio();
+      const vRatio = b.getVolumeRatio();
+
+      // Highlight selected rig row
+      if (b.isSelected) {
+        ctx.fillStyle = 'rgba(57, 208, 255, 0.08)';
+        ctx.fillRect(padX + 4, ry - 4, panelW - 8, rowH - 6);
+        ctx.fillStyle = '#39d0ff';
+        ctx.fillRect(padX + 4, ry - 4, 2.5, rowH - 6);
+      }
+
+      // Header row: [1] B1   t½:2.4s   54%
+      ctx.font = `700 10px ${MONO_FONT}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = b.isSelected ? '#e8f7ff' : '#9fb8cc';
+      const keyLabel = b.keyIndex ? `[${b.keyIndex}] ${b.id}` : b.id;
+      ctx.fillText(keyLabel, barX, ry);
+
+      ctx.font = `500 9px ${MONO_FONT}`;
+      ctx.fillStyle = 'rgba(130, 162, 188, 0.8)';
+      ctx.textAlign = 'center';
+      ctx.fillText(`t½ ${b.halfLifeSec.toFixed(1)}s`, barX + barW * 0.54, ry + 0.5);
+
+      ctx.font = `700 10px ${MONO_FONT}`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = pRatio > 0.82 ? '#ff6270' : pRatio > 0.1 ? '#ffbb55' : '#6c859a';
+      ctx.fillText(`${Math.round(pRatio * 100)}%`, barX + barW, ry);
+
+      // Horizontal pressure decay bar + 25% / 50% ticks + 1*t½ ghost dot
+      const pY = ry + 15;
+      ctx.fillStyle = 'rgba(16, 25, 34, 0.96)';
+      ctx.fillRect(barX, pY, barW, 8);
+      if (pRatio > 0.005) {
+        ctx.fillStyle = pRatio > 0.82 ? '#ff4757' : pRatio > 0.45 ? '#ffaa2b' : '#f2c26b';
+        ctx.fillRect(barX, pY, barW * pRatio, 8);
+      }
+      ctx.strokeStyle = 'rgba(60, 86, 110, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(barX, pY, barW, 8);
+
+      // 25% & 50% half-life marks
+      ctx.fillStyle = 'rgba(230, 239, 246, 0.55)';
+      ctx.fillRect(barX + barW * 0.25, pY - 1, 1, 10);
+      ctx.fillStyle = 'rgba(230, 239, 246, 0.88)';
+      ctx.fillRect(barX + barW * 0.5, pY - 1.5, 1.2, 11);
+
+      // Bladder air volume micro-bar underneath
+      const vY = pY + 11;
+      ctx.fillStyle = 'rgba(14, 22, 30, 0.95)';
+      ctx.fillRect(barX, vY, barW, 4);
+      if (vRatio > 0.005) {
+        ctx.fillStyle = b.isCompressing() ? '#ffca6e' : '#39d0ff';
+        ctx.fillRect(barX, vY, barW * vRatio, 4);
+      }
+    }
+
+    // --- RIGHT RAIL: Hearths, Ambient Waveform, Stabilization Progress ---
+    const rightX = this.width - padX - panelW;
+    const hearths = world.hearths || [];
+    const hearthRowH = 34;
+    const hearthsSectionH = 30 + hearths.length * hearthRowH + 8;
+    this._drawRailFrame(ctx, rightX, topY, panelW, hearthsSectionH, 'HEARTHS // BANDS');
+
+    for (let i = 0; i < hearths.length; i += 1) {
+      const h = hearths[i];
+      const ry = topY + 32 + i * hearthRowH;
+      const barX = rightX + 12;
+      const barW = panelW - 24;
+      const tRatio = h.getTempRatio();
+      const safe = h.getSafeRangeRatios();
+      const ts = h.getThermalState();
+      const color = ts === 'SAFE' ? '#2ee69b' : ts === 'COLD' ? '#6bc6ff' : ts === 'HOT' ? '#ff7c45' : '#ff4757';
+
+      ctx.font = `700 10px ${MONO_FONT}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#e6eff6';
+      ctx.fillText(h.id, barX, ry);
+
+      ctx.font = `600 9px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = color;
+      ctx.fillText(ts, barX + barW * 0.44, ry + 0.5);
+
+      const arrow = h.heatRateNet > 4 ? '▲' : h.heatRateNet < -4 ? '▼' : '•';
+      ctx.font = `700 10px ${MONO_FONT}`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = color;
+      ctx.fillText(`${Math.round(h.temp)}° ${arrow}`, barX + barW, ry);
+
+      // Horizontal temperature safe-band bar
+      const bY = ry + 15;
+      ctx.fillStyle = 'rgba(16, 25, 34, 0.96)';
+      ctx.fillRect(barX, bY, barW, 8);
+      // Danger tips
+      ctx.fillStyle = 'rgba(107, 198, 255, 0.28)';
+      ctx.fillRect(barX, bY, barW * 0.16, 8);
+      ctx.fillStyle = 'rgba(255, 71, 87, 0.34)';
+      ctx.fillRect(barX + barW * 0.84, bY, barW * 0.16, 8);
+      // Emerald safe band
+      ctx.fillStyle = 'rgba(46, 230, 155, 0.42)';
+      ctx.fillRect(barX + barW * safe.min, bY, barW * (safe.max - safe.min), 8);
+
+      // Ambient pull tick
+      const ambRatio = Math.max(0, Math.min(1, (world.ambientTemp - h.minTemp) / (h.maxTemp - h.minTemp)));
+      ctx.fillStyle = world.ambientCycle?.phase === 'EXPANSION' ? '#ff9234' : '#4ac0ff';
+      ctx.fillRect(barX + barW * ambRatio - 0.75, bY - 1.5, 1.5, 11);
+
+      // Live temperature needle
+      ctx.fillStyle = '#f4f9fc';
+      ctx.fillRect(barX + barW * tRatio - 1.25, bY - 2, 2.5, 12);
+
+      ctx.strokeStyle = 'rgba(60, 86, 110, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(barX, bY, barW, 8);
+    }
+
+    // Ambient phase countdown waveform panel below hearths
+    const waveY = topY + hearthsSectionH + 12;
+    const waveH = 104;
+    const cycle = world.ambientCycle;
+    if (cycle && waveY + waveH < this.height - 16) {
+      const isExp = cycle.phase === 'EXPANSION';
+      const phaseRgb = isExp ? '255, 146, 52' : '74, 192, 255';
+      this._drawRailFrame(ctx, rightX, waveY, panelW, waveH, 'AMBIENT // WAVEFORM');
+
+      const ox = rightX + 12;
+      const oy = waveY + 42;
+      const ow = panelW - 24;
+      const oh = 30;
+      const midY = oy + oh * 0.5;
+
+      // Top readout
+      ctx.font = `700 9.5px ${MONO_FONT}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = `rgba(${phaseRgb}, 0.98)`;
+      ctx.fillText(cycle.phase, ox, waveY + 26);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#e6eff6';
+      ctx.fillText(`${Math.round(cycle.ambientTemp)}°K`, ox + ow, waveY + 26);
+
+      // Shaded oscilloscope box
+      ctx.fillStyle = 'rgba(8, 14, 20, 0.95)';
+      ctx.fillRect(ox, oy, ow, oh);
+
+      // Subtle shaded Expansion (+) / Contraction (-) zones
+      ctx.fillStyle = 'rgba(255, 146, 52, 0.08)';
+      ctx.fillRect(ox, oy, ow, oh * 0.5);
+      ctx.fillStyle = 'rgba(74, 192, 255, 0.08)';
+      ctx.fillRect(ox, midY, ow, oh * 0.5);
+
+      ctx.strokeStyle = 'rgba(130, 162, 188, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(ox, midY);
+      ctx.lineTo(ox + ow, midY);
+      ctx.stroke();
+
+      // Plot 1.5 periods scrolling cleanly relative to current phase
+      ctx.beginPath();
+      const samples = 48;
+      for (let i = 0; i <= samples; i += 1) {
+        const u = i / samples;
+        const p = ((cycle.phaseProgress + (u - 0.25) * 1.5) % 1 + 1) % 1;
+        const val = cycle.waveform === 'square' ? (p < 0.5 ? 1 : -1) : Math.sin(p * TWO_PI);
+        const px = ox + u * ow;
+        const py = midY - val * (oh * 0.4);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = `rgba(${phaseRgb}, 0.92)`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Vertical "NOW" cursor & glowing dot at 25% horizontal look-ahead position
+      const nowX = ox + ow * 0.25;
+      const nowY = midY - cycle.waveValue * (oh * 0.4);
+      ctx.strokeStyle = 'rgba(230, 239, 246, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(nowX, oy);
+      ctx.lineTo(nowX, oy + oh);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(nowX, nowY, 3, 0, TWO_PI);
+      ctx.fillStyle = '#f6fbff';
+      ctx.fill();
+
+      ctx.strokeStyle = cycle.isWarning
+        ? `rgba(${phaseRgb}, ${(0.45 + pulse * 0.55).toFixed(3)})`
+        : 'rgba(60, 86, 110, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(ox, oy, ow, oh);
+
+      // Half-cycle countdown bar
+      const cdY = oy + oh + 9;
+      ctx.fillStyle = 'rgba(16, 25, 34, 0.96)';
+      ctx.fillRect(ox, cdY, ow, 5);
+      ctx.fillStyle = `rgba(${phaseRgb}, 0.9)`;
+      ctx.fillRect(ox, cdY, ow * (1 - cycle.phaseProgressLocal), 5);
+
+      ctx.font = `600 8.5px ${MONO_FONT}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(154, 182, 204, 0.78)';
+      ctx.fillText(cycle.waveform.toUpperCase(), ox, cdY + 8);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = cycle.isWarning ? `rgba(${phaseRgb}, 0.98)` : 'rgba(200, 224, 240, 0.85)';
+      ctx.fillText(`FLIP ${cycle.timeToNextPhase.toFixed(1)}S`, ox + ow, cdY + 8);
+    }
+
+    // Stabilization progress bar panel beneath waveform
+    const stab = world.stabilization;
+    const stabY = waveY + (cycle ? waveH + 12 : 0);
+    const stabH = 58;
+    if (stab && stabY + stabH < this.height - 16) {
+      const stabRgb = stab.allSafe ? '46, 230, 155' : stab.isDraining ? '255, 170, 43' : '118, 154, 182';
+      this._drawRailFrame(ctx, rightX, stabY, panelW, stabH, 'STABILIZATION LOCK');
+
+      const sx = rightX + 12;
+      const sy = stabY + 28;
+      const sw = panelW - 24;
+
+      ctx.font = `700 10px ${MONO_FONT}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = `rgba(${stabRgb}, 0.98)`;
+      ctx.fillText(`${stab.safeCount}/${stab.totalCount} BAND`, sx, sy);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#e6eff6';
+      ctx.fillText(`${Math.round(stab.ratio * 100)}%`, sx + sw, sy);
+
+      const barY = sy + 14;
+      ctx.fillStyle = 'rgba(16, 25, 34, 0.96)';
+      ctx.fillRect(sx, barY, sw, 7);
+      if (stab.ratio > 0.002) {
+        ctx.fillStyle = `rgba(${stabRgb}, 0.92)`;
+        ctx.fillRect(sx, barY, sw * stab.ratio, 7);
+      }
+      ctx.strokeStyle = 'rgba(60, 86, 110, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx, barY, sw, 7);
+    }
+  }
+
+  _drawRailFrame(ctx, x, y, w, h, title) {
+    ctx.fillStyle = 'rgba(9, 14, 20, 0.8)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(54, 78, 100, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+
+    // Header band
+    ctx.fillStyle = 'rgba(18, 28, 38, 0.88)';
+    ctx.fillRect(x + 1, y + 1, w - 2, 19);
+    ctx.font = `700 8.5px ${MONO_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(142, 178, 206, 0.92)';
+    ctx.fillText(title, x + 10, y + 10.5);
   }
 }

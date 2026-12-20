@@ -182,6 +182,19 @@ body {
   animation: cyclePulse 520ms ease-in-out infinite alternate;
 }
 
+.lock-badge {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.lock-badge[data-lock="LOCKED"] {
+  color: var(--accent-green);
+}
+
+.lock-badge[data-lock="DRAIN"] {
+  color: var(--accent-amber);
+}
+
 @keyframes cyclePulse {
   from {
     opacity: 0.55;

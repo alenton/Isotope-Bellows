@@ -37,6 +37,7 @@ function getDomRefs() {
     canvas,
     stateBadge: document.getElementById('hud-state-badge'),
     cycleText: document.getElementById('hud-cycle'),
+    lockText: document.getElementById('hud-lock'),
     sectorText: document.getElementById('hud-sector'),
     fpsText: document.getElementById('hud-fps'),
     dtText: document.getElementById('hud-dt'),
@@ -81,6 +82,7 @@ class GameApp {
     this.smoothedDtMs = PHYSICS_CONSTANTS.FIXED_DT * 1000;
     this.lastHudClock = '';
     this.lastCycleText = '';
+    this.lastLockText = '';
 
     // Pointer hover & bellows interaction state in logical canvas coordinates
     this.pointer = { active: false, x: 0, y: 0, downX: 0, downY: 0, id: null };
@@ -196,6 +198,7 @@ class GameApp {
     this.runElapsed = 0;
     this.lastHudClock = '';
     this.lastCycleText = '';
+    this.lastLockText = '';
     this.setState(GAME_STATES.PLAYING);
     if (this.pointer.active) {
       this._updateHoverState();
@@ -228,6 +231,7 @@ class GameApp {
       this.hoveredParticle = null;
       this._setPolarReadout('POLAR --');
       this._setCycleReadout('STANDBY', 'STANDBY', false);
+      this._setLockReadout('0/4 · 0%', 'IDLE');
     } else if (this.pointer.active) {
       this._updateHoverState();
     }
@@ -251,6 +255,7 @@ class GameApp {
 
     if (state !== GAME_STATES.PLAYING) {
       this._setCycleReadout('STANDBY', 'STANDBY', false);
+      this._setLockReadout(`0/${this.world.hearths.length} · 0%`, 'IDLE');
     }
 
     for (const button of this.dom.debugButtons) {
@@ -753,6 +758,16 @@ class GameApp {
     el.dataset.warning = isWarning ? 'true' : 'false';
   }
 
+  _setLockReadout(text, mode) {
+    const el = this.dom.lockText;
+    if (!el) return;
+    if (text !== this.lastLockText) {
+      this.lastLockText = text;
+      el.textContent = text;
+    }
+    el.dataset.lock = mode;
+  }
+
   _handleVisibilityChange() {
     if (document.hidden) {
       this._releaseAllInputs();
@@ -849,6 +864,13 @@ class GameApp {
         cycle.phase,
         cycle.isWarning,
       );
+    }
+
+    const stab = this.world.stabilization;
+    if (stab && stab.totalCount > 0) {
+      const pct = Math.round(stab.ratio * 100);
+      const mode = stab.allSafe ? 'LOCKED' : stab.isDraining ? 'DRAIN' : 'IDLE';
+      this._setLockReadout(`${stab.safeCount}/${stab.totalCount} · ${pct}%`, mode);
     }
 
     // Keep live bellows, hearth, or leak telemetry fresh while hovered/dragging/idle

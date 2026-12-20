@@ -108,6 +108,10 @@ export const LEVEL_MANIFEST = Object.freeze([
     id: 1,
     code: '01',
     name: 'Calibration Ring',
+    stabilization: Object.freeze({
+      targetSec: 10.0,
+      decayRate: 0.55,
+    }),
     ambientCycle: Object.freeze({
       waveform: 'sine',
       periodSec: 16.0,

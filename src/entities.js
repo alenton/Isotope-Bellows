@@ -15,6 +15,7 @@ import {
   applyHalfLifeDecay,
   clamp,
   createAmbientCycleState,
+  createStabilizationState,
   integrateTemperature,
 } from './physics.js';
 
@@ -1095,6 +1096,10 @@ export function createEmptyWorldState(levelConfig = null) {
   const ambientTemp = levelConfig?.ambientCycle
     ? ambientCycle.ambientTemp
     : (levelConfig?.ambientTemp ?? THERMAL_CONSTANTS.BASE_AMBIENT_TEMP);
+  const stabilization = createStabilizationState(levelConfig?.stabilization || null);
+  stabilization.totalCount = hearths.length;
+  stabilization.safeCount = hearths.reduce((acc, h) => acc + (h.isInSafeZone() ? 1 : 0), 0);
+  stabilization.allSafe = hearths.length > 0 && stabilization.safeCount === hearths.length;
 
   return {
     level: levelConfig,
@@ -1102,6 +1107,7 @@ export function createEmptyWorldState(levelConfig = null) {
     cycleTime: 0,
     ambientCycle,
     ambientTemp,
+    stabilization,
     bellows,
     nozzles: [],
     hearths,

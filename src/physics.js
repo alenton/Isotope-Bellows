@@ -50,6 +50,11 @@ export const HAZARD_CONSTANTS = Object.freeze({
   MAX_PARTICLES: 64,
 });
 
+export const STABILIZATION_CONSTANTS = Object.freeze({
+  DEFAULT_TARGET_SEC: 10.0,
+  DEFAULT_DECAY_RATE: 0.55,
+});
+
 const DEG_TO_RAD = Math.PI / 180;
 const TWO_PI = Math.PI * 2;
 
@@ -502,6 +507,58 @@ export function stepAmbientCycle(world, dt) {
 }
 
 /**
+ * Create a clean stabilization lock tracker for the level target timer.
+ * @param {object | null} [config]
+ */
+export function createStabilizationState(config = null) {
+  const targetSec = Math.max(1, config?.targetSec ?? STABILIZATION_CONSTANTS.DEFAULT_TARGET_SEC);
+  const decayRate = Math.max(0, config?.decayRate ?? STABILIZATION_CONSTANTS.DEFAULT_DECAY_RATE);
+  return {
+    targetSec,
+    decayRate,
+    progressSec: 0,
+    ratio: 0,
+    safeCount: 0,
+    totalCount: 0,
+    allSafe: false,
+    isDraining: false,
+    isComplete: false,
+  };
+}
+
+/**
+ * Update stabilization lock progress based on how many hearths hold inside their safe bands.
+ * @param {object} world
+ * @param {number} dt Fixed timestep in seconds.
+ */
+export function stepStabilization(world, dt) {
+  const stab = world.stabilization;
+  const hearths = world.hearths;
+  if (!stab || !Array.isArray(hearths) || hearths.length === 0) return;
+
+  let safeCount = 0;
+  for (const hearth of hearths) {
+    if (hearth.isInSafeZone()) safeCount += 1;
+  }
+
+  stab.safeCount = safeCount;
+  stab.totalCount = hearths.length;
+  stab.allSafe = safeCount === hearths.length;
+
+  if (stab.allSafe) {
+    stab.progressSec = Math.min(stab.targetSec, stab.progressSec + dt);
+    stab.isDraining = false;
+  } else {
+    const prev = stab.progressSec;
+    stab.progressSec = Math.max(0, stab.progressSec - stab.decayRate * dt);
+    stab.isDraining = stab.progressSec < prev;
+  }
+
+  stab.ratio = clamp(stab.progressSec / stab.targetSec, 0, 1);
+  stab.isComplete = stab.ratio >= 1 - 1e-6;
+}
+
+/**
  * Advance simulation physics by one fixed timestep.
  * @param {object} world
  * @param {number} dt Fixed delta time in seconds.
@@ -519,4 +576,5 @@ export function stepPhysics(world, dt) {
 
   stepParticles(world, dt);
   stepThermalTransfer(world, dt);
+  stepStabilization(world, dt);
 }
