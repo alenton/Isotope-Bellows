@@ -12,9 +12,9 @@ import {
   DEFAULT_SNAP_STEP_DEG,
 } from './entities.js';
 
+// ---------------------------------------------------------------------------
 // Level 1 (Tutorial): Single Ring Calibration
-// 1 conduit, 1 bellows rig (initially offset +18° to teach alignment), 1 hearth,
-// slow forgiving sine ambient cycle, zero particle trail emitters.
+// ---------------------------------------------------------------------------
 const LEVEL_01_CONDUITS = Object.freeze([
   Object.freeze({
     id: 'N',
@@ -56,6 +56,168 @@ const LEVEL_01_HEARTHS = Object.freeze([
   }),
 ]);
 
+// ---------------------------------------------------------------------------
+// Level 2: Split-Lane Dual Hearths
+// Asymmetric 4-lane split geometry:
+// - H1 sits on inner L0 (270°) fed by B1 across active radioactive leak lane L1.
+// - H2 sits on outer L2 (90°) fed directly by B2 (faster, punchier thermal swing).
+// ---------------------------------------------------------------------------
+const LEVEL_02_LANES = Object.freeze([
+  Object.freeze({
+    index: 0,
+    id: 'hearth_in',
+    code: 'L0',
+    label: 'INNER',
+    radiusNorm: 0.41,
+    widthNorm: 0.116,
+    accentRgb: '255, 148, 66',
+  }),
+  Object.freeze({
+    index: 1,
+    id: 'flow',
+    code: 'L1',
+    label: 'FLOW',
+    radiusNorm: 0.585,
+    widthNorm: 0.11,
+    accentRgb: '142, 255, 86',
+  }),
+  Object.freeze({
+    index: 2,
+    id: 'hearth_out',
+    code: 'L2',
+    label: 'OUTER',
+    radiusNorm: 0.76,
+    widthNorm: 0.116,
+    accentRgb: '255, 178, 86',
+  }),
+  Object.freeze({
+    index: 3,
+    id: 'bellows',
+    code: 'L3',
+    label: 'BELLOWS',
+    radiusNorm: 0.925,
+    widthNorm: 0.11,
+    accentRgb: '138, 198, 232',
+  }),
+]);
+
+const LEVEL_02_CONDUITS = Object.freeze([
+  // West full-depth conduit bridging Core -> Inner H1 -> Leak L1 -> Outer L2 -> B1
+  Object.freeze({
+    id: 'W',
+    bearingDeg: 270,
+    startLane: 0,
+    endLane: 3,
+    connectsCore: true,
+    kind: 'primary',
+  }),
+  // East split-outer conduit linking Outer H2 (L2) -> B2 (L3)
+  Object.freeze({
+    id: 'E',
+    bearingDeg: 90,
+    startLane: 2,
+    endLane: 3,
+    connectsCore: false,
+    kind: 'primary',
+  }),
+  // Secondary structural cross-braces for visual symmetry
+  Object.freeze({
+    id: 'N',
+    bearingDeg: 0,
+    startLane: 0,
+    endLane: 2,
+    connectsCore: false,
+    kind: 'secondary',
+  }),
+  Object.freeze({
+    id: 'S',
+    bearingDeg: 180,
+    startLane: 0,
+    endLane: 2,
+    connectsCore: false,
+    kind: 'secondary',
+  }),
+]);
+
+const LEVEL_02_BELLOWS = Object.freeze([
+  Object.freeze({
+    id: 'B1',
+    keyIndex: 1,
+    laneIndex: 3,
+    bearingDeg: 270,
+    halfLifeSec: 2.3,
+    maxVolume: 1.0,
+    intakeRate: 0.65,
+    pressurePerVolume: 64,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 40,
+  }),
+  Object.freeze({
+    id: 'B2',
+    keyIndex: 2,
+    laneIndex: 3,
+    bearingDeg: 90,
+    halfLifeSec: 2.1,
+    maxVolume: 1.0,
+    intakeRate: 0.68,
+    pressurePerVolume: 60,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 40,
+  }),
+]);
+
+const LEVEL_02_HEARTHS = Object.freeze([
+  Object.freeze({
+    id: 'H1',
+    laneIndex: 0,
+    bearingDeg: 270,
+    linkedBellowsIds: Object.freeze(['B1']),
+    initialTemp: 590,
+    safeMin: 470,
+    safeMax: 730,
+    thermalMass: 1.3,
+    coolingCoeff: 0.21,
+    absorbCoeff: 1.05,
+  }),
+  Object.freeze({
+    id: 'H2',
+    laneIndex: 2,
+    bearingDeg: 90,
+    linkedBellowsIds: Object.freeze(['B2']),
+    initialTemp: 560,
+    safeMin: 480,
+    safeMax: 720,
+    thermalMass: 1.0,
+    coolingCoeff: 0.22,
+    absorbCoeff: 0.96,
+  }),
+]);
+
+const LEVEL_02_EMITTERS = Object.freeze([
+  Object.freeze({
+    id: 'E1',
+    laneIndex: 1,
+    bearingDeg: 10,
+    orbitSpeedDegPerSec: 18,
+    spawnIntervalSec: 0.44,
+    segmentArcDeg: 13,
+    halfLifeSec: 1.8,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+  Object.freeze({
+    id: 'E2',
+    laneIndex: 1,
+    bearingDeg: 175,
+    orbitSpeedDegPerSec: 18,
+    spawnIntervalSec: 0.48,
+    segmentArcDeg: 12,
+    halfLifeSec: 1.6,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
@@ -87,6 +249,37 @@ export const LEVEL_MANIFEST = Object.freeze([
     bellows: LEVEL_01_BELLOWS,
     hearths: LEVEL_01_HEARTHS,
     emitters: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 2,
+    code: '02',
+    name: 'Split-Lane Dual Hearths',
+    subtitle: 'Balance inner H1 past sweeping isotope leaks while moderating outer H2.',
+    tutorialMode: false,
+    stabilization: Object.freeze({
+      targetSec: 10.0,
+      decayRate: 0.45,
+    }),
+    ambientCycle: Object.freeze({
+      waveform: 'sine',
+      periodSec: 18.0,
+      baseTemp: 210,
+      amplitude: 200,
+      minTemp: 0,
+      maxTemp: 900,
+      phaseOffset: 0,
+      warningWindowSec: 2.0,
+    }),
+    ring: Object.freeze({
+      coreRadiusNorm: 0.22,
+      sectorCount: DEFAULT_SECTOR_COUNT,
+      snapStepDeg: DEFAULT_SNAP_STEP_DEG,
+      lanes: LEVEL_02_LANES,
+      conduits: LEVEL_02_CONDUITS,
+    }),
+    bellows: LEVEL_02_BELLOWS,
+    hearths: LEVEL_02_HEARTHS,
+    emitters: LEVEL_02_EMITTERS,
   }),
 ]);
 

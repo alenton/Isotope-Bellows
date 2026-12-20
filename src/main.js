@@ -52,6 +52,8 @@ function getDomRefs() {
     gameoverCause: document.getElementById('gameover-cause'),
     btnStart: document.getElementById('btn-start'),
     btnNextLevel: document.getElementById('btn-next-level'),
+    btnPrevSector: document.getElementById('btn-prev-sector'),
+    btnNextSector: document.getElementById('btn-next-sector'),
     btnClearMenu: document.getElementById('btn-clear-menu'),
     btnRetry: document.getElementById('btn-retry'),
     btnGameoverMenu: document.getElementById('btn-gameover-menu'),
@@ -151,7 +153,17 @@ class GameApp {
 
     this.dom.btnNextLevel?.addEventListener('click', () => {
       this.audio.unlock();
-      this.startRun();
+      this.advanceLevel(1);
+    });
+
+    this.dom.btnPrevSector?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.selectLevel(this.levelIndex - 1);
+    });
+
+    this.dom.btnNextSector?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.selectLevel(this.levelIndex + 1);
     });
 
     this.dom.btnRetry?.addEventListener('click', () => {
@@ -189,6 +201,32 @@ class GameApp {
         }
       });
     }
+  }
+
+  /**
+   * Jump to a registered sector index (wrapping cleanly) and restart into PLAYING if active.
+   * @param {number} index
+   */
+  selectLevel(index) {
+    const count = getLevelCount();
+    this.levelIndex = ((index % count) + count) % count;
+    if (this.state === GAME_STATES.PLAYING) {
+      this.startRun();
+    } else {
+      this.world = createEmptyWorldState(getLevelByIndex(this.levelIndex));
+      this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
+      this._applyStateUI(this.state);
+    }
+  }
+
+  /**
+   * Advance to the next sector (wrapping back to Sector 01 after the final sector) and engage.
+   * @param {number} [delta=1]
+   */
+  advanceLevel(delta = 1) {
+    const count = getLevelCount();
+    this.levelIndex = ((this.levelIndex + delta) % count + count) % count;
+    this.startRun();
   }
 
   /**
@@ -295,6 +333,10 @@ class GameApp {
       }
       if (this.dom.clearSummary) {
         this.dom.clearSummary.textContent = `Sector ${level.code} (${level.name}) stabilized within target containment band.`;
+      }
+      if (this.dom.btnNextLevel) {
+        this.dom.btnNextLevel.textContent =
+          this.levelIndex < getLevelCount() - 1 ? 'NEXT SECTOR' : 'REPLAY SECTOR 01';
       }
     }
 

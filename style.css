@@ -220,9 +220,31 @@ body {
   border-color: var(--border-dim);
 }
 
-.mute-btn:focus-visible {
+.mute-btn:focus-visible,
+.sector-nav-btn:focus-visible {
   outline: 2px solid var(--accent-cyan);
   outline-offset: 2px;
+}
+
+.sector-chip {
+  gap: 5px;
+}
+
+.sector-nav-btn {
+  appearance: none;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.sector-nav-btn:hover {
+  color: var(--accent-cyan);
 }
 
 @keyframes cyclePulse {
