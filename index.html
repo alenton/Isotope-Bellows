@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070a0d" />
+  <title>G1135 — Isotope Bellows</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23070a0d'/%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%2339d0ff' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23ffaa2b'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" data-state="MENU">
+    <!-- Top Diegetic Telemetry Header -->
+    <header id="hud-top" aria-label="System telemetry header">
+      <div class="brand">
+        <span class="brand-code">G1135</span>
+        <span class="brand-divider" aria-hidden="true">//</span>
+        <h1 class="brand-title">ISOTOPE BELLOWS</h1>
+      </div>
+
+      <div class="telemetry-strip" aria-live="polite">
+        <div class="telemetry-chip">
+          <span class="telemetry-label">STATE</span>
+          <span id="hud-state-badge" class="telemetry-value state-badge">MENU</span>
+        </div>
+        <div class="telemetry-chip">
+          <span class="telemetry-label">SECTOR</span>
+          <span id="hud-sector" class="telemetry-value">01 / 01</span>
+        </div>
+        <div class="telemetry-chip telemetry-desktop">
+          <span class="telemetry-label">FPS</span>
+          <span id="hud-fps" class="telemetry-value">60</span>
+        </div>
+        <div class="telemetry-chip telemetry-desktop">
+          <span class="telemetry-label">DT</span>
+          <span id="hud-dt" class="telemetry-value">16.7ms</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Primary Responsive Canvas Stage -->
+    <main id="stage-wrap">
+      <canvas
+        id="game-canvas"
+        aria-label="Isotope Bellows cyclotron containment canvas"
+      ></canvas>
+
+      <!-- Subtle CRT/Machined Overlay FX -->
+      <div class="stage-vignette" aria-hidden="true"></div>
+      <div class="stage-scanlines" aria-hidden="true"></div>
+
+      <!-- Declarative State Machine Overlays -->
+      <section id="overlay-layer" aria-label="Game status overlays">
+        <!-- MENU Overlay -->
+        <div class="overlay-panel" data-panel="MENU" role="dialog" aria-labelledby="menu-heading">
+          <p class="panel-eyebrow">CYCLOTRON CONTAINMENT RIG // REV 1.0</p>
+          <h2 id="menu-heading" class="panel-title">ISOTOPE BELLOWS</h2>
+          <p class="panel-subtitle">
+            Rhythmic pneumatic stabilization under oscillating thermal cycles and exponential half-life decay.
+          </p>
+
+          <div class="panel-actions">
+            <button id="btn-start" type="button" class="btn btn-primary">
+              ENGAGE RIG
+            </button>
+          </div>
+
+          <dl class="control-legend" aria-label="System controls">
+            <div class="legend-item">
+              <dt>ENTER / SPACE</dt>
+              <dd>Engage</dd>
+            </div>
+            <div class="legend-item">
+              <dt>R</dt>
+              <dd>Instant Reset</dd>
+            </div>
+            <div class="legend-item">
+              <dt>ESC</dt>
+              <dd>Return Menu</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- LEVEL_CLEAR Overlay -->
+        <div class="overlay-panel" data-panel="LEVEL_CLEAR" role="dialog" aria-labelledby="clear-heading">
+          <p class="panel-eyebrow eyebrow-clear">THERMAL LOCK ACHIEVED</p>
+          <h2 id="clear-heading" class="panel-title">SECTOR STABILIZED</h2>
+          <p id="clear-summary" class="panel-subtitle">
+            All linked isotope hearths held within target containment band.
+          </p>
+
+          <div class="result-metrics">
+            <div class="metric-box">
+              <span class="metric-label">ELAPSED</span>
+              <span id="clear-time" class="metric-value">00.0s</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">SECTOR</span>
+              <span id="clear-sector" class="metric-value">01</span>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <button id="btn-next-level" type="button" class="btn btn-clear">
+              RE-ENGAGE SECTOR
+            </button>
+            <button id="btn-clear-menu" type="button" class="btn btn-secondary">
+              MENU
+            </button>
+          </div>
+        </div>
+
+        <!-- GAME_OVER Overlay -->
+        <div class="overlay-panel" data-panel="GAME_OVER" role="dialog" aria-labelledby="gameover-heading">
+          <p class="panel-eyebrow eyebrow-danger">BREACH DETECTED</p>
+          <h2 id="gameover-heading" class="panel-title">CONTAINMENT FAILURE</h2>
+          <p id="gameover-reason" class="panel-subtitle">
+            Critical thermal threshold exceeded. Reset rig to retry containment.
+          </p>
+
+          <div class="result-metrics">
+            <div class="metric-box">
+              <span class="metric-label">SURVIVED</span>
+              <span id="gameover-time" class="metric-value">00.0s</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">CAUSE</span>
+              <span id="gameover-cause" class="metric-value">FAULT</span>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <button id="btn-retry" type="button" class="btn btn-danger">
+              RESTART (R)
+            </button>
+            <button id="btn-gameover-menu" type="button" class="btn btn-secondary">
+              MENU
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Minimal In-Game Corner Status Strip (PLAYING only) -->
+      <div id="playing-hint" class="playing-hint" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>CONTAINMENT LOOP ACTIVE</span>
+        <span class="hint-sep" aria-hidden="true">|</span>
+        <span id="hud-elapsed">00.0s</span>
+        <span class="hint-sep" aria-hidden="true">|</span>
+        <span class="hint-key">R</span> RESET
+        <span class="hint-key">ESC</span> MENU
+      </div>
+    </main>
+
+    <!-- Bottom Diagnostic & Phase 1 State Control Footer -->
+    <footer id="hud-bottom" aria-label="System diagnostics footer">
+      <div class="footer-left">
+        <span class="footer-tag">PHASE 01</span>
+        <span id="hud-viewport" class="footer-info">0 × 0 @ 1.0x</span>
+      </div>
+
+      <nav class="state-debug-nav" aria-label="State machine preview controls">
+        <span class="debug-label">FSM</span>
+        <button type="button" class="debug-btn" data-set-state="MENU">MENU</button>
+        <button type="button" class="debug-btn" data-set-state="PLAYING">PLAY</button>
+        <button type="button" class="debug-btn" data-set-state="LEVEL_CLEAR">CLEAR</button>
+        <button type="button" class="debug-btn" data-set-state="GAME_OVER">FAIL</button>
+      </nav>
+    </footer>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
