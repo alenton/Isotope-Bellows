@@ -78,6 +78,31 @@ const SECTOR_01_HEARTHS = Object.freeze([
   }),
 ]);
 
+const SECTOR_01_EMITTERS = Object.freeze([
+  Object.freeze({
+    id: 'E1',
+    laneIndex: 1,
+    bearingDeg: 45,
+    orbitSpeedDegPerSec: 15,
+    spawnIntervalSec: 0.42,
+    segmentArcDeg: 13,
+    halfLifeSec: 2.0,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+  Object.freeze({
+    id: 'E2',
+    laneIndex: 1,
+    bearingDeg: 225,
+    orbitSpeedDegPerSec: 15,
+    spawnIntervalSec: 0.42,
+    segmentArcDeg: 13,
+    halfLifeSec: 2.0,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
@@ -102,6 +127,7 @@ export const LEVEL_MANIFEST = Object.freeze([
     }),
     bellows: SECTOR_01_BELLOWS,
     hearths: SECTOR_01_HEARTHS,
+    emitters: SECTOR_01_EMITTERS,
   }),
 ]);
 

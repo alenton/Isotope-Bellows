@@ -42,6 +42,14 @@ export const AMBIENT_CONSTANTS = Object.freeze({
   WARNING_WINDOW_SEC: 2.0,
 });
 
+export const HAZARD_CONSTANTS = Object.freeze({
+  DEFAULT_HALF_LIFE_SEC: 2.0,
+  BLOCKING_THRESHOLD: 0.25,
+  EXPIRE_THRESHOLD: 0.08,
+  RAY_HIT_PAD_RAD: 1.5 * (Math.PI / 180),
+  MAX_PARTICLES: 64,
+});
+
 const DEG_TO_RAD = Math.PI / 180;
 const TWO_PI = Math.PI * 2;
 
@@ -204,6 +212,103 @@ export function evaluateAirflowAlignment(bellows, hearth, coreRadiusNorm) {
 }
 
 /**
+ * Test a normalized line segment (fromNorm -> toNorm) against all currently
+ * blocking radioactive particle trail segments on concentric ring lanes.
+ * Uses exact ray-circle intersection against each segment's lane radius.
+ *
+ * @param {{ x: number, y: number }} fromNorm
+ * @param {{ x: number, y: number }} toNorm
+ * @param {object[]} particles
+ * @returns {{ t: number, pointNorm: { x: number, y: number }, particle: object } | null}
+ */
+export function findAirflowParticleBlocker(fromNorm, toNorm, particles) {
+  if (!Array.isArray(particles) || particles.length === 0) return null;
+
+  const x1 = fromNorm.x;
+  const y1 = fromNorm.y;
+  const dx = toNorm.x - x1;
+  const dy = toNorm.y - y1;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-8) return null;
+
+  const b = 2 * (x1 * dx + y1 * dy);
+  const padRad = HAZARD_CONSTANTS.RAY_HIT_PAD_RAD;
+  let earliest = null;
+
+  for (const particle of particles) {
+    if (!particle.isBlocking()) continue;
+
+    const r = particle.radiusNorm;
+    const c = x1 * x1 + y1 * y1 - r * r;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) continue;
+
+    const sqrtDisc = Math.sqrt(disc);
+    const inv2a = 0.5 / a;
+    const t0 = (-b - sqrtDisc) * inv2a;
+    const t1 = (-b + sqrtDisc) * inv2a;
+
+    // Check up to two roots in ascending order along the ray
+    for (let k = 0; k < 2; k += 1) {
+      const t = k === 0 ? t0 : t1;
+      if (t <= 0.001 || t >= 0.999) continue;
+      if (earliest && t >= earliest.t) continue;
+
+      const hx = x1 + dx * t;
+      const hy = y1 + dy * t;
+      const hitAngle = Math.atan2(hy, hx);
+      const delta = Math.abs(signedAngleDelta(hitAngle, particle.angleRad));
+      if (delta <= particle.halfArcRad + padRad) {
+        earliest = {
+          t,
+          pointNorm: { x: hx, y: hy },
+          particle,
+        };
+      }
+    }
+  }
+
+  return earliest;
+}
+
+/**
+ * Advance particle emitters, decay active trail segments exponentially,
+ * and remove expired segments in-place.
+ * @param {object} world
+ * @param {number} dt Fixed timestep in seconds.
+ */
+export function stepParticles(world, dt) {
+  const particles = world.particles;
+  const emitters = world.emitters;
+  if (!Array.isArray(particles)) return;
+
+  // 1. Decay & drift active particle segments
+  let writeIdx = 0;
+  for (let i = 0; i < particles.length; i += 1) {
+    const p = particles[i];
+    p.step(dt);
+    if (!p.isExpired()) {
+      particles[writeIdx] = p;
+      writeIdx += 1;
+    }
+  }
+  particles.length = writeIdx;
+
+  // 2. Orbit emitters and emit new decaying trail segments
+  if (Array.isArray(emitters)) {
+    for (const emitter of emitters) {
+      const spawned = emitter.step(dt);
+      if (spawned) {
+        if (particles.length >= HAZARD_CONSTANTS.MAX_PARTICLES) {
+          particles.shift();
+        }
+        particles.push(spawned);
+      }
+    }
+  }
+}
+
+/**
  * Compute thermodynamic airflow heat transfers from all active bellows
  * into aligned hearths and advance hearth temperatures.
  * @param {object} world
@@ -218,6 +323,7 @@ export function stepThermalTransfer(world, dt) {
     ? world.ambientTemp
     : THERMAL_CONSTANTS.BASE_AMBIENT_TEMP;
   const coreRadiusNorm = world.ring?.coreRadiusNorm ?? 0.24;
+  const particles = world.particles || [];
 
   // Reset per-step accumulators
   for (const hearth of hearths) {
@@ -228,18 +334,41 @@ export function stepThermalTransfer(world, dt) {
   } else {
     world.transfers.length = 0;
   }
+  if (!Array.isArray(world.blockedTransfers)) {
+    world.blockedTransfers = [];
+  } else {
+    world.blockedTransfers.length = 0;
+  }
 
-  // Route pressurized bellows airflow onto aligned, unoccluded hearths
+  // Route pressurized bellows airflow onto aligned, unoccluded, unblocked hearths
   if (Array.isArray(bellowsList)) {
     for (const bellows of bellowsList) {
       if (bellows.pressure < THERMAL_CONSTANTS.MIN_ACTIVE_PRESSURE) continue;
 
       const candidates = [];
       let totalWeight = 0;
+      const pressureRatio = bellows.getPressureRatio();
 
       for (const hearth of hearths) {
         const hit = evaluateAirflowAlignment(bellows, hearth, coreRadiusNorm);
         if (!hit || hit.alignment < 0.02) continue;
+
+        const blocker = findAirflowParticleBlocker(hit.fromNorm, hit.toNorm, particles);
+        if (blocker) {
+          world.blockedTransfers.push({
+            bellowsId: bellows.id,
+            hearthId: hearth.id,
+            alignment: hit.alignment,
+            pressureRatio,
+            flowStrength: clamp(pressureRatio * hit.alignment, 0, 1),
+            fromNorm: hit.fromNorm,
+            blockedAtNorm: blocker.pointNorm,
+            blockerId: blocker.particle.id,
+            blockerIntensity: blocker.particle.intensity,
+          });
+          continue;
+        }
+
         candidates.push({ hearth, hit });
         totalWeight += hit.alignment;
       }
@@ -248,7 +377,6 @@ export function stepThermalTransfer(world, dt) {
 
       // Normalize across multiple simultaneous targets so energy is conserved
       const splitScale = totalWeight > 1 ? 1 / totalWeight : 1;
-      const pressureRatio = bellows.getPressureRatio();
 
       for (const { hearth, hit } of candidates) {
         const effectiveShare = hit.alignment * splitScale;
@@ -389,5 +517,6 @@ export function stepPhysics(world, dt) {
     }
   }
 
+  stepParticles(world, dt);
   stepThermalTransfer(world, dt);
 }

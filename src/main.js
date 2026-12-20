@@ -5,7 +5,7 @@
  */
 
 import { AudioEngine } from './audio.js';
-import { createEmptyWorldState, snapToRingGrid } from './entities.js';
+import { angularDistance, cartesianToPolar, createEmptyWorldState, snapToRingGrid } from './entities.js';
 import { getLevelByIndex, getLevelCount } from './levels.js';
 import { PHYSICS_CONSTANTS, stepPhysics } from './physics.js';
 import { CyclotronRenderer } from './renderer.js';
@@ -87,6 +87,7 @@ class GameApp {
     this.hoverSnap = null;
     this.hoveredBellows = null;
     this.hoveredHearth = null;
+    this.hoveredParticle = null;
     this.activeDragBellows = null;
     this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
     this.lastPolarText = '';
@@ -182,6 +183,7 @@ class GameApp {
     this._releaseAllInputs();
     this.hoveredBellows = null;
     this.hoveredHearth = null;
+    this.hoveredParticle = null;
     this.hoverSnap = null;
     this.world = createEmptyWorldState(getLevelByIndex(this.levelIndex));
     this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
@@ -218,6 +220,7 @@ class GameApp {
       this.hoverSnap = null;
       this.hoveredBellows = null;
       this.hoveredHearth = null;
+      this.hoveredParticle = null;
       this._setPolarReadout('POLAR --');
       this._setCycleReadout('STANDBY', 'STANDBY', false);
     } else if (this.pointer.active) {
@@ -455,6 +458,22 @@ class GameApp {
     return null;
   }
 
+  _hitTestParticle(x, y) {
+    const particles = this.world.particles;
+    if (!Array.isArray(particles) || particles.length === 0) return null;
+    const polar = cartesianToPolar(this.renderer.getRingMetrics(), x, y);
+    let best = null;
+
+    for (const p of particles) {
+      if (Math.abs(polar.radiusNorm - p.radiusNorm) > p.laneWidthNorm * 0.52) continue;
+      if (Math.abs(angularDistance(polar.angleRad, p.angleRad)) > p.halfArcRad + 0.03) continue;
+      if (!best || p.intensity > best.intensity) {
+        best = p;
+      }
+    }
+    return best;
+  }
+
   _handleResize() {
     const rect = this.dom.stageWrap.getBoundingClientRect();
     const width = Math.max(1, Math.floor(rect.width));
@@ -511,6 +530,7 @@ class GameApp {
       this.hoveredHearth.isHovered = false;
       this.hoveredHearth = null;
     }
+    this.hoveredParticle = null;
     if (!this.activeDragBellows) {
       this._setPolarReadout('POLAR --');
     }
@@ -528,6 +548,7 @@ class GameApp {
         this.hoveredHearth.isHovered = false;
         this.hoveredHearth = null;
       }
+      this.hoveredParticle = null;
       this.hoverSnap = null;
       this._updateBellowsTelemetry(hitBellows);
       return;
@@ -540,8 +561,17 @@ class GameApp {
     this.hoveredHearth = hitHearth;
 
     if (hitHearth) {
+      this.hoveredParticle = null;
       this.hoverSnap = null;
       this._updateHearthTelemetry(hitHearth);
+      return;
+    }
+
+    const hitParticle = this._hitTestParticle(this.pointer.x, this.pointer.y);
+    this.hoveredParticle = hitParticle;
+    if (hitParticle) {
+      this.hoverSnap = null;
+      this._updateParticleTelemetry(hitParticle);
       return;
     }
 
@@ -571,6 +601,18 @@ class GameApp {
     this._setPolarReadout(
       `${hearth.id} ${Math.round(hearth.temp)}°K [${Math.round(hearth.safeMin)}–${Math.round(hearth.safeMax)}] ${sign}${Math.round(hearth.heatRateNet)}°/s ${hearth.getThermalState()}`,
     );
+  }
+
+  _updateParticleTelemetry(particle) {
+    if (particle.isExpired()) {
+      this.hoveredParticle = null;
+      return;
+    }
+    const pct = Math.round(particle.intensity * 100);
+    const status = particle.isBlocking()
+      ? `BLOCK ${particle.getTimeUntilClear().toFixed(1)}s`
+      : 'CLEARING';
+    this._setPolarReadout(`LEAK ${particle.emitterId || 'ISO'} ${pct}% ${status}`);
   }
 
   _updateBellowsTelemetry(bellows) {
@@ -696,11 +738,13 @@ class GameApp {
       );
     }
 
-    // Keep live bellows or hearth telemetry fresh while hovered/dragging/idle
+    // Keep live bellows, hearth, or leak telemetry fresh while hovered/dragging/idle
     if (this.activeDragBellows || this.hoveredBellows) {
       this._updateBellowsTelemetry(this.activeDragBellows || this.hoveredBellows);
     } else if (this.hoveredHearth) {
       this._updateHearthTelemetry(this.hoveredHearth);
+    } else if (this.hoveredParticle) {
+      this._updateParticleTelemetry(this.hoveredParticle);
     } else if (!this.hoverSnap?.inBounds) {
       const selected = this._getSelectedBellows();
       if (selected) {

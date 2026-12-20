@@ -189,6 +189,21 @@ export class CyclotronRenderer {
       this._drawAirflowTransfers(ctx, metrics, world.transfers, stateElapsed, reducedMotion);
     }
 
+    // Decaying radioactive particle trails riding along ring lanes
+    if (Array.isArray(world.particles) && world.particles.length > 0) {
+      this._drawParticleTrails(ctx, metrics, world.particles, pulse);
+    }
+
+    // Blocked airflow beams clipped sharply at obstructing radioactive trails
+    if (Array.isArray(world.blockedTransfers) && world.blockedTransfers.length > 0) {
+      this._drawBlockedTransfers(ctx, metrics, world.blockedTransfers, stateElapsed, reducedMotion);
+    }
+
+    // Orbiting radioactive leak emitters
+    if (Array.isArray(world.emitters) && world.emitters.length > 0) {
+      this._drawParticleEmitters(ctx, metrics, world.emitters, pulse);
+    }
+
     // Linked volatile isotope hearths mounted on L0:HEARTH
     if (Array.isArray(world.hearths) && world.hearths.length > 0) {
       this._drawHearths(ctx, metrics, world.hearths, state, pulse, world.ambientTemp, world.ambientCycle);
@@ -1363,6 +1378,145 @@ export class CyclotronRenderer {
       ctx.font = `700 8.5px ${MONO_FONT}`;
       ctx.fillStyle = `rgba(${stateRgb}, 0.92)`;
       ctx.fillText(hearth.id, 0, gaugeR + 1.5);
+
+      ctx.restore();
+    }
+  }
+
+  _drawParticleTrails(ctx, metrics, particles, pulse) {
+    const { outerRadius } = metrics;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const p of particles) {
+      const r = p.radiusNorm * outerRadius;
+      const laneW = p.laneWidthNorm * outerRadius;
+      const startA = p.angleRad - p.halfArcRad;
+      const endA = p.angleRad + p.halfArcRad;
+      const alpha = p.intensity;
+      const blocking = p.isBlocking();
+
+      if (blocking) {
+        // Luminous radioactive containment haze
+        ctx.beginPath();
+        ctx.arc(0, 0, r, startA, endA);
+        ctx.strokeStyle = `rgba(136, 255, 74, ${(0.16 + alpha * 0.28).toFixed(3)})`;
+        ctx.lineWidth = laneW * 0.78;
+        ctx.stroke();
+
+        // Dense blocking core band
+        ctx.beginPath();
+        ctx.arc(0, 0, r, startA, endA);
+        ctx.strokeStyle = `rgba(176, 255, 72, ${(0.28 + alpha * 0.62).toFixed(3)})`;
+        ctx.lineWidth = laneW * 0.34;
+        ctx.stroke();
+
+        // Deterministic radioactive speckle dots (no strobing flicker)
+        const dotAngle = p.angleRad + (p.seed - 0.5) * p.halfArcRad * 1.4;
+        const dotR = r + (Math.sin(p.seed * 19.3) * laneW * 0.16);
+        ctx.beginPath();
+        ctx.arc(Math.cos(dotAngle) * dotR, Math.sin(dotAngle) * dotR, 1.5 + alpha * 1.3, 0, TWO_PI);
+        ctx.fillStyle = `rgba(232, 255, 178, ${(0.45 + alpha * 0.45 + pulse * 0.1).toFixed(3)})`;
+        ctx.fill();
+      } else {
+        // Permeable decaying residual mist (airflow can now pass through)
+        ctx.beginPath();
+        ctx.arc(0, 0, r, startA, endA);
+        ctx.strokeStyle = `rgba(104, 184, 128, ${(alpha * 0.8).toFixed(3)})`;
+        ctx.lineWidth = laneW * 0.22;
+        ctx.setLineDash([4, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawParticleEmitters(ctx, metrics, emitters, pulse) {
+    const { outerRadius } = metrics;
+
+    for (const emitter of emitters) {
+      if (!emitter.active) continue;
+      const r = emitter.radiusNorm * outerRadius;
+      const ex = Math.cos(emitter.angleRad) * r;
+      const ey = Math.sin(emitter.angleRad) * r;
+      const nodeR = Math.max(7, emitter.laneWidthNorm * outerRadius * 0.24);
+
+      ctx.save();
+      ctx.translate(ex, ey);
+
+      // Pulsing radiation halo
+      const haloR = nodeR + 4 + pulse * 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, haloR, 0, TWO_PI);
+      ctx.strokeStyle = `rgba(154, 255, 76, ${(0.28 + pulse * 0.45).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Machined emitter capsule
+      ctx.beginPath();
+      ctx.arc(0, 0, nodeR, 0, TWO_PI);
+      ctx.fillStyle = '#152414';
+      ctx.fill();
+      ctx.strokeStyle = '#9dff5a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Inner isotope glow core
+      ctx.beginPath();
+      ctx.arc(0, 0, nodeR * 0.45, 0, TWO_PI);
+      ctx.fillStyle = '#d4ff7c';
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  _drawBlockedTransfers(ctx, metrics, blockedTransfers, stateElapsed, reducedMotion) {
+    const { outerRadius } = metrics;
+
+    for (const bt of blockedTransfers) {
+      const strength = bt.flowStrength;
+      if (strength < 0.01) continue;
+
+      const x1 = bt.fromNorm.x * outerRadius;
+      const y1 = bt.fromNorm.y * outerRadius;
+      const x2 = bt.blockedAtNorm.x * outerRadius;
+      const y2 = bt.blockedAtNorm.y * outerRadius;
+
+      // Clipped stalled beam terminating at obstruction
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = `rgba(255, 168, 72, ${(0.18 + strength * 0.3).toFixed(3)})`;
+      ctx.lineWidth = 3 + strength * 6;
+      ctx.setLineDash([6, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Impact deflection ring & barrier cross at exact hit point
+      const sparkR = 5 + strength * 7 + (reducedMotion ? 0 : Math.sin(stateElapsed * 24) * 1.8);
+      ctx.translate(x2, y2);
+      ctx.beginPath();
+      ctx.arc(0, 0, sparkR, 0, TWO_PI);
+      ctx.fillStyle = `rgba(196, 255, 92, ${(0.22 + strength * 0.36).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 198, 96, ${(0.65 + strength * 0.35).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Barrier 'X' mark
+      const xs = 4 + strength * 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-xs, -xs);
+      ctx.lineTo(xs, xs);
+      ctx.moveTo(xs, -xs);
+      ctx.lineTo(-xs, xs);
+      ctx.strokeStyle = '#ff6b5a';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
 
       ctx.restore();
     }

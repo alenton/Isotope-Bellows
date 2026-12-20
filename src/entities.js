@@ -10,6 +10,7 @@
  */
 
 import {
+  HAZARD_CONSTANTS,
   THERMAL_CONSTANTS,
   applyHalfLifeDecay,
   clamp,
@@ -885,6 +886,170 @@ export class Hearth {
 }
 
 /**
+ * Decaying radioactive isotope trail segment riding on a cyclotron ring lane.
+ * Physically blocks bellows airflow crossing its lane arc until its intensity
+ * decays below `blockingThreshold` via exponential half-life decay.
+ */
+export class ParticleTrailSegment {
+  /**
+   * @param {object} config
+   */
+  constructor(config) {
+    this.id = config.id;
+    this.emitterId = config.emitterId ?? null;
+    this.laneIndex = config.laneIndex ?? 1;
+    this.radiusNorm = config.radiusNorm;
+    this.laneWidthNorm = config.laneWidthNorm ?? 0.155;
+    this.angleRad = normalizeAngle(config.angleRad ?? 0);
+    this.halfArcRad = Math.max(0.02, (config.segmentArcDeg ?? 13) * 0.5 * DEG_TO_RAD);
+    this.intensity = clamp(config.intensity ?? 1.0, 0, 1);
+    this.halfLifeSec = Math.max(0.25, config.halfLifeSec ?? HAZARD_CONSTANTS.DEFAULT_HALF_LIFE_SEC);
+    this.blockingThreshold = clamp(
+      config.blockingThreshold ?? HAZARD_CONSTANTS.BLOCKING_THRESHOLD,
+      0.01,
+      0.95,
+    );
+    this.expireThreshold = clamp(
+      config.expireThreshold ?? HAZARD_CONSTANTS.EXPIRE_THRESHOLD,
+      0.005,
+      this.blockingThreshold,
+    );
+    this.driftSpeedRadPerSec = (config.driftSpeedDegPerSec ?? 0) * DEG_TO_RAD;
+    this.ageSec = 0;
+    this.seed = config.seed ?? 0.5;
+  }
+
+  /**
+   * True while radioactive concentration is dense enough to block airflow.
+   * @returns {boolean}
+   */
+  isBlocking() {
+    return this.intensity >= this.blockingThreshold;
+  }
+
+  /**
+   * True once intensity has decayed below visual & physical retention floor.
+   * @returns {boolean}
+   */
+  isExpired() {
+    return this.intensity < this.expireThreshold;
+  }
+
+  /**
+   * Reduce intensity (hook ready for future purge actions).
+   * @param {number} [amount=1]
+   */
+  purge(amount = 1) {
+    this.intensity = Math.max(0, this.intensity - Math.max(0, amount));
+  }
+
+  /**
+   * Remaining seconds until this segment stops blocking airflow (0 if already permeable).
+   * @returns {number}
+   */
+  getTimeUntilClear() {
+    if (!this.isBlocking()) return 0;
+    return this.halfLifeSec * Math.log2(this.intensity / this.blockingThreshold);
+  }
+
+  /**
+   * Advance half-life decay and optional angular drift.
+   * @param {number} dt Fixed timestep in seconds.
+   */
+  step(dt) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    this.ageSec += dt;
+    this.intensity = applyHalfLifeDecay(this.intensity, dt, this.halfLifeSec);
+    if (this.driftSpeedRadPerSec !== 0) {
+      this.angleRad = normalizeAngle(this.angleRad + this.driftSpeedRadPerSec * dt);
+    }
+  }
+}
+
+/**
+ * Radioactive leak emitter orbiting along a concentric cyclotron ring lane,
+ * periodically spawning decaying `ParticleTrailSegment` hazards behind it.
+ */
+export class ParticleEmitter {
+  /**
+   * @param {object} config
+   * @param {object} ring
+   */
+  constructor(config, ring) {
+    const laneIdx = clamp(config.laneIndex ?? 1, 0, ring.lanes.length - 1);
+    const lane = ring.lanes[laneIdx];
+
+    this.id = config.id;
+    this.laneIndex = lane.index;
+    this.laneId = lane.id;
+    this.laneCode = lane.code;
+    this.radiusNorm = lane.radiusNorm;
+    this.laneWidthNorm = lane.widthNorm;
+    this.bearingDeg = normalizeDegrees(config.bearingDeg ?? 0);
+    this.angleRad = bearingDegToRad(this.bearingDeg);
+    this.orbitSpeedDegPerSec = config.orbitSpeedDegPerSec ?? 15;
+    this.orbitSpeedRadPerSec = this.orbitSpeedDegPerSec * DEG_TO_RAD;
+    this.spawnIntervalSec = Math.max(0.12, config.spawnIntervalSec ?? 0.42);
+    this.segmentArcDeg = Math.max(4, config.segmentArcDeg ?? 13);
+    this.halfLifeSec = Math.max(0.25, config.halfLifeSec ?? HAZARD_CONSTANTS.DEFAULT_HALF_LIFE_SEC);
+    this.blockingThreshold = config.blockingThreshold ?? HAZARD_CONSTANTS.BLOCKING_THRESHOLD;
+    this.expireThreshold = config.expireThreshold ?? HAZARD_CONSTANTS.EXPIRE_THRESHOLD;
+    this.driftSpeedDegPerSec = config.driftSpeedDegPerSec ?? 0;
+    this.active = config.active !== false;
+
+    this.spawnTimer = 0;
+    this._seq = 0;
+  }
+
+  /**
+   * Advance emitter orbit and optionally emit a new trail segment.
+   * @param {number} dt Fixed timestep in seconds.
+   * @returns {ParticleTrailSegment | null}
+   */
+  step(dt) {
+    if (!this.active || !Number.isFinite(dt) || dt <= 0) return null;
+
+    if (this.orbitSpeedRadPerSec !== 0) {
+      this.angleRad = normalizeAngle(this.angleRad + this.orbitSpeedRadPerSec * dt);
+      this.bearingDeg = radToBearingDeg(this.angleRad);
+    }
+
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      this.spawnTimer += this.spawnIntervalSec;
+      this._seq += 1;
+      // Deterministic pseudo-random seed per segment for jitter-free stipple rendering
+      const seed = ((this._seq * 0.6180339887 + this.angleRad * 0.1591549) % 1 + 1) % 1;
+      return new ParticleTrailSegment({
+        id: `${this.id}-${this._seq}`,
+        emitterId: this.id,
+        laneIndex: this.laneIndex,
+        radiusNorm: this.radiusNorm,
+        laneWidthNorm: this.laneWidthNorm,
+        angleRad: this.angleRad,
+        segmentArcDeg: this.segmentArcDeg,
+        intensity: 1.0,
+        halfLifeSec: this.halfLifeSec,
+        blockingThreshold: this.blockingThreshold,
+        expireThreshold: this.expireThreshold,
+        driftSpeedDegPerSec: this.driftSpeedDegPerSec,
+        seed,
+      });
+    }
+
+    return null;
+  }
+
+  /**
+   * Logical Canvas position of the emitter node.
+   * @param {object} metrics
+   */
+  getWorldPosition(metrics) {
+    return polarToCartesian(metrics, this.radiusNorm, this.angleRad);
+  }
+}
+
+/**
  * Create a clean initial world state container for a level.
  * @param {object | null} levelConfig
  */
@@ -895,6 +1060,7 @@ export function createEmptyWorldState(levelConfig = null) {
     bellows[0].isSelected = true;
   }
   const hearths = (levelConfig?.hearths || []).map((cfg) => new Hearth(cfg, ring));
+  const emitters = (levelConfig?.emitters || []).map((cfg) => new ParticleEmitter(cfg, ring));
   const ambientCycle = createAmbientCycleState(levelConfig?.ambientCycle || null);
   const ambientTemp = levelConfig?.ambientCycle
     ? ambientCycle.ambientTemp
@@ -909,7 +1075,9 @@ export function createEmptyWorldState(levelConfig = null) {
     bellows,
     nozzles: [],
     hearths,
+    emitters,
     transfers: [],
+    blockedTransfers: [],
     particles: [],
   };
 }
