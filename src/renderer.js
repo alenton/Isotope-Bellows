@@ -862,7 +862,8 @@ export class CyclotronRenderer {
       const pressureRatio = bellows.getPressureRatio();
       const volumeRatio = bellows.getVolumeRatio();
       const compressing = bellows.isCompressing();
-      const highlighted = isPlaying && (bellows.isHovered || bellows.isDraggingNozzle || bellows.isSelected);
+      const aiming = bellows.isAiming();
+      const highlighted = isPlaying && (bellows.isHovered || aiming || bellows.isSelected);
 
       // 1. Curved outer casing pressure & bladder-volume gauges (with 50% half-life tick)
       this._drawBellowsOuterGauges(ctx, outerRadius, bellows, pressureRatio, volumeRatio, highlighted);
@@ -884,7 +885,7 @@ export class CyclotronRenderer {
 
       // Selection / hover containment brackets
       if (highlighted) {
-        const bracketColor = bellows.isDraggingNozzle
+        const bracketColor = aiming
           ? 'rgba(255, 170, 43, 0.95)'
           : bellows.isHovered
             ? 'rgba(57, 208, 255, 0.85)'
@@ -897,7 +898,7 @@ export class CyclotronRenderer {
         const corner = 6;
 
         ctx.strokeStyle = bracketColor;
-        ctx.lineWidth = bellows.isHovered || bellows.isDraggingNozzle ? 1.8 : 1.2;
+        ctx.lineWidth = bellows.isHovered || aiming ? 1.8 : 1.2;
         ctx.beginPath();
         // Top-left
         ctx.moveTo(left, top + corner);
@@ -1013,8 +1014,8 @@ export class CyclotronRenderer {
       const nozzleLen = Math.max(12, laneW * 0.44);
       const offsetRad = bellows.nozzleOffsetDeg * DEG_TO_RAD;
 
-      // Subtle protractor arc shown while dragging nozzle angle
-      if (bellows.isDraggingNozzle) {
+      // Subtle protractor arc shown while dragging or keyboard-rotating nozzle angle
+      if (aiming) {
         const maxRad = bellows.maxNozzleOffsetDeg * DEG_TO_RAD;
         const arcR = nozzleLen + 14;
         ctx.beginPath();
@@ -1031,8 +1032,8 @@ export class CyclotronRenderer {
       ctx.rotate(offsetRad);
 
       // Alignment laser sight line across L1/L0 (intensity follows pressure & focus)
-      const guideLen = outerRadius * (bellows.isDraggingNozzle ? 0.5 : 0.34);
-      const guideAlpha = bellows.isDraggingNozzle
+      const guideLen = outerRadius * (aiming ? 0.5 : 0.34);
+      const guideAlpha = aiming
         ? 0.8
         : highlighted
           ? 0.38
@@ -1040,10 +1041,10 @@ export class CyclotronRenderer {
       ctx.beginPath();
       ctx.moveTo(nozzleLen, 0);
       ctx.lineTo(guideLen, 0);
-      ctx.strokeStyle = bellows.isDraggingNozzle
+      ctx.strokeStyle = aiming
         ? `rgba(255, 170, 43, ${guideAlpha.toFixed(3)})`
         : `rgba(57, 208, 255, ${guideAlpha.toFixed(3)})`;
-      ctx.lineWidth = bellows.isDraggingNozzle ? 1.6 : 1;
+      ctx.lineWidth = aiming ? 1.6 : 1;
       ctx.setLineDash([4, 5]);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1084,8 +1085,8 @@ export class CyclotronRenderer {
       ctx.restore();
       ctx.restore();
 
-      // Upright nozzle angle badge while actively dragging gimbal
-      if (bellows.isDraggingNozzle) {
+      // Upright nozzle angle badge while actively adjusting gimbal (drag or Q/E, A/D)
+      if (aiming) {
         const sign = bellows.nozzleOffsetDeg >= 0.5 ? '+' : '';
         const degText = `${sign}${Math.round(bellows.nozzleOffsetDeg)}°`;
         const tagPt = polarToCartesian(metrics, bellows.radiusNorm - 0.16, bellows.angleRad);

@@ -429,6 +429,7 @@ export class Bellows {
     this.isPointerHeld = false;
     this.heldKeys = new Set();
     this.clickPulseTimer = 0;
+    this.rotationInput = 0; // -1 CCW (Q/A), 0 idle, +1 CW (E/D)
     this.isSelected = false;
     this.isHovered = false;
     this.isDraggingNozzle = false;
@@ -439,6 +440,7 @@ export class Bellows {
     this.nozzleOffsetDeg = initialOffset;
     this.nozzleTargetOffsetDeg = initialOffset;
     this.nozzleSlewDegPerSec = Math.max(30, config.nozzleSlewDegPerSec ?? 260);
+    this.keyboardRotateSpeedDeg = Math.max(20, config.keyboardRotateSpeedDeg ?? 115);
     this.nozzleAngleRad = normalizeAngle(this.inwardAngleRad + initialOffset * DEG_TO_RAD);
   }
 
@@ -478,7 +480,28 @@ export class Bellows {
     this.isPointerHeld = false;
     this.heldKeys.clear();
     this.clickPulseTimer = 0;
+    this.rotationInput = 0;
     this.isDraggingNozzle = false;
+  }
+
+  /**
+   * Set continuous keyboard gimbal rotation direction (-1 CCW, 0 idle, +1 CW).
+   * @param {number} direction
+   */
+  setRotationInput(direction) {
+    if (!Number.isFinite(direction) || direction === 0) {
+      this.rotationInput = 0;
+      return;
+    }
+    this.rotationInput = direction < 0 ? -1 : 1;
+  }
+
+  /**
+   * True when nozzle angle is actively being adjusted by drag or keyboard.
+   * @returns {boolean}
+   */
+  isAiming() {
+    return this.isDraggingNozzle || this.rotationInput !== 0;
   }
 
   /**
@@ -593,6 +616,13 @@ export class Bellows {
     this.lastOutputFlow = expelledVolume / dt;
     this.strokePulse = applyHalfLifeDecay(this.strokePulse, dt, 0.14);
     if (this.strokePulse < 0.01) this.strokePulse = 0;
+
+    // Apply continuous keyboard rotation before slewing nozzle smoothly
+    if (this.rotationInput !== 0) {
+      this.setNozzleTargetOffsetDeg(
+        this.nozzleTargetOffsetDeg + this.rotationInput * this.keyboardRotateSpeedDeg * dt,
+      );
+    }
 
     // Slew nozzle angle cleanly toward target gimbal offset
     const offsetDelta = this.nozzleTargetOffsetDeg - this.nozzleOffsetDeg;

@@ -90,6 +90,9 @@ class GameApp {
     this.hoveredParticle = null;
     this.activeDragBellows = null;
     this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
+    this.sharedPumpKeys = new Set();
+    this.rotateLeftKeys = new Set();
+    this.rotateRightKeys = new Set();
     this.lastPolarText = '';
 
     // Accessibility motion preference
@@ -113,6 +116,7 @@ class GameApp {
     this._onPointerMove = this._handlePointerMove.bind(this);
     this._onPointerUp = this._handlePointerUp.bind(this);
     this._onPointerLeave = this._handlePointerLeave.bind(this);
+    this._onDoubleClick = this._handleDoubleClick.bind(this);
     this._onMotionChange = (event) => {
       this.reducedMotion = event.matches;
     };
@@ -127,6 +131,7 @@ class GameApp {
     this.dom.canvas.addEventListener('pointerup', this._onPointerUp);
     this.dom.canvas.addEventListener('pointercancel', this._onPointerUp);
     this.dom.canvas.addEventListener('pointerleave', this._onPointerLeave);
+    this.dom.canvas.addEventListener('dblclick', this._onDoubleClick);
     this.motionQuery.addEventListener('change', this._onMotionChange);
 
     if (typeof ResizeObserver === 'function') {
@@ -311,6 +316,16 @@ class GameApp {
       return;
     }
 
+    // Tab cycles selected bellows rig (Shift+Tab cycles backwards)
+    if (key === 'Tab') {
+      if (this.world.bellows.length > 0) {
+        event.preventDefault();
+        this.audio.unlock();
+        this._cycleSelectedBellows(event.shiftKey ? -1 : 1);
+      }
+      return;
+    }
+
     // Keys 1-6 select and compress the matching bellows rig
     if (key >= '1' && key <= '6') {
       const keyIndex = Number(key);
@@ -328,24 +343,71 @@ class GameApp {
       return;
     }
 
-    // Space compresses the currently selected bellows rig
-    if (event.code === 'Space' || key === ' ') {
+    // W or Space compresses the currently selected bellows rig
+    if (event.code === 'Space' || key === ' ' || lower === 'w') {
+      const sharedCode = event.code === 'Space' || key === ' ' ? 'Space' : 'KeyW';
       const selected = this._getSelectedBellows();
       if (selected) {
         event.preventDefault();
         this.audio.unlock();
-        selected.setKeyHeld('Space', true);
+        this.sharedPumpKeys.add(sharedCode);
+        this._syncSharedRigInputs();
         if (!event.repeat) {
           selected.triggerClickPulse(0.16);
         }
+      }
+      return;
+    }
+
+    // Q / A rotate selected bellows nozzle counter-clockwise
+    if (lower === 'q' || lower === 'a') {
+      const rotCode = lower === 'q' ? 'KeyQ' : 'KeyA';
+      if (this._getSelectedBellows()) {
+        event.preventDefault();
+        this.audio.unlock();
+        this.rotateLeftKeys.add(rotCode);
+        this._syncSharedRigInputs();
+      }
+      return;
+    }
+
+    // E / D rotate selected bellows nozzle clockwise
+    if (lower === 'e' || lower === 'd') {
+      const rotCode = lower === 'e' ? 'KeyE' : 'KeyD';
+      if (this._getSelectedBellows()) {
+        event.preventDefault();
+        this.audio.unlock();
+        this.rotateRightKeys.add(rotCode);
+        this._syncSharedRigInputs();
       }
     }
   }
 
   _handleKeyUp(event) {
     const key = event.key;
+    const lower = key.toLowerCase();
     const isSpace = event.code === 'Space' || key === ' ';
-    const keyCode = isSpace ? 'Space' : (event.code || (key >= '1' && key <= '6' ? `Digit${key}` : null));
+
+    if (isSpace || lower === 'w') {
+      const sharedCode = isSpace ? 'Space' : 'KeyW';
+      this.sharedPumpKeys.delete(sharedCode);
+      this._syncSharedRigInputs();
+      return;
+    }
+
+    if (lower === 'q' || lower === 'a') {
+      this.rotateLeftKeys.delete(lower === 'q' ? 'KeyQ' : 'KeyA');
+      this._syncSharedRigInputs();
+      return;
+    }
+
+    if (lower === 'e' || lower === 'd') {
+      this.rotateRightKeys.delete(lower === 'e' ? 'KeyE' : 'KeyD');
+      this._syncSharedRigInputs();
+      return;
+    }
+
+    const keyCode = event.code || (key >= '1' && key <= '6' ? `Digit${key}` : null);
     if (!keyCode) return;
 
     for (const bellows of this.world.bellows) {
@@ -377,6 +439,7 @@ class GameApp {
       hit.setPointerHeld(true);
       hit.triggerClickPulse(0.16);
       this.hoverSnap = null;
+      this._setCanvasCursor('grabbing');
 
       if (typeof this.dom.canvas.setPointerCapture === 'function' && event.pointerId !== undefined) {
         try {
@@ -411,12 +474,50 @@ class GameApp {
     }
   }
 
+  _handleDoubleClick(event) {
+    if (this.state !== GAME_STATES.PLAYING) return;
+    const rect = this.dom.canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const hit = this._hitTestBellows(x, y);
+    if (hit) {
+      event.preventDefault();
+      this._selectBellows(hit);
+      hit.setNozzleTargetOffsetDeg(0);
+    }
+  }
+
   _releaseAllInputs() {
     this.activeDragBellows = null;
     this.pointer.id = null;
+    this.sharedPumpKeys.clear();
+    this.rotateLeftKeys.clear();
+    this.rotateRightKeys.clear();
     for (const bellows of this.world.bellows) {
       bellows.releaseAllInputs();
     }
+    this._setCanvasCursor('crosshair');
+  }
+
+  _syncSharedRigInputs() {
+    const selected = this._getSelectedBellows();
+    const rotDir = (this.rotateRightKeys.size > 0 ? 1 : 0) - (this.rotateLeftKeys.size > 0 ? 1 : 0);
+
+    for (const bellows of this.world.bellows) {
+      const isActive = bellows === selected;
+      bellows.setKeyHeld('Space', isActive && this.sharedPumpKeys.has('Space'));
+      bellows.setKeyHeld('KeyW', isActive && this.sharedPumpKeys.has('KeyW'));
+      bellows.setRotationInput(isActive ? rotDir : 0);
+    }
+  }
+
+  _cycleSelectedBellows(step) {
+    const list = this.world.bellows;
+    if (list.length === 0) return;
+    const currentIdx = Math.max(0, list.findIndex((b) => b.id === this.selectedBellowsId));
+    const nextIdx = (currentIdx + step + list.length) % list.length;
+    this._selectBellows(list[nextIdx]);
+    this._updateBellowsTelemetry(list[nextIdx]);
   }
 
   _findBellowsByKey(keyIndex) {
@@ -435,6 +536,13 @@ class GameApp {
     this.selectedBellowsId = target.id;
     for (const bellows of this.world.bellows) {
       bellows.isSelected = bellows.id === target.id;
+    }
+    this._syncSharedRigInputs();
+  }
+
+  _setCanvasCursor(cursor) {
+    if (this.dom.canvas.style) {
+      this.dom.canvas.style.cursor = cursor;
     }
   }
 
@@ -504,7 +612,7 @@ class GameApp {
         this.pointer.x - this.pointer.downX,
         this.pointer.y - this.pointer.downY,
       );
-      if (dragDist >= 7) {
+      if (dragDist >= 6) {
         this.activeDragBellows.isDraggingNozzle = true;
         this.activeDragBellows.aimNozzleTowardPoint(
           this.renderer.getRingMetrics(),
@@ -512,6 +620,7 @@ class GameApp {
           this.pointer.y,
         );
       }
+      this._setCanvasCursor('grabbing');
       this._updateBellowsTelemetry(this.activeDragBellows);
       return;
     }
@@ -532,6 +641,7 @@ class GameApp {
     }
     this.hoveredParticle = null;
     if (!this.activeDragBellows) {
+      this._setCanvasCursor('crosshair');
       this._setPolarReadout('POLAR --');
     }
   }
@@ -550,9 +660,11 @@ class GameApp {
       }
       this.hoveredParticle = null;
       this.hoverSnap = null;
+      this._setCanvasCursor('grab');
       this._updateBellowsTelemetry(hitBellows);
       return;
     }
+    this._setCanvasCursor('crosshair');
 
     const hitHearth = this._hitTestHearth(this.pointer.x, this.pointer.y);
     for (const hearth of this.world.hearths) {
@@ -674,6 +786,7 @@ class GameApp {
     this.dom.canvas.removeEventListener('pointerup', this._onPointerUp);
     this.dom.canvas.removeEventListener('pointercancel', this._onPointerUp);
     this.dom.canvas.removeEventListener('pointerleave', this._onPointerLeave);
+    this.dom.canvas.removeEventListener('dblclick', this._onDoubleClick);
     this.motionQuery.removeEventListener('change', this._onMotionChange);
     this.audio.dispose();
   }
