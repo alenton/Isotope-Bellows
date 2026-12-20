@@ -54,6 +54,7 @@ function getDomRefs() {
     btnClearMenu: document.getElementById('btn-clear-menu'),
     btnRetry: document.getElementById('btn-retry'),
     btnGameoverMenu: document.getElementById('btn-gameover-menu'),
+    btnMute: document.getElementById('btn-mute'),
     debugButtons: Array.from(document.querySelectorAll('[data-set-state]')),
   };
 }
@@ -165,9 +166,15 @@ class GameApp {
       this.setState(GAME_STATES.MENU);
     });
 
+    this.dom.btnMute?.addEventListener('click', () => {
+      this.audio.unlock();
+      this._toggleMute();
+    });
+
     // Phase 1 state machine preview controls
     for (const button of this.dom.debugButtons) {
       button.addEventListener('click', () => {
+        this.audio.unlock();
         const target = button.dataset.setState;
         if (target === GAME_STATES.PLAYING) {
           this.startRun();
@@ -194,6 +201,8 @@ class GameApp {
     this.hoverSnap = null;
     this.world = createEmptyWorldState(getLevelByIndex(this.levelIndex));
     this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
+    this.audio.resetRunState();
+    this.renderer.resetVfx();
     this.accumulator = 0;
     this.runElapsed = 0;
     this.lastHudClock = '';
@@ -225,6 +234,7 @@ class GameApp {
 
     if (nextState !== GAME_STATES.PLAYING) {
       this._releaseAllInputs();
+      this.renderer.resetVfx();
       this.hoverSnap = null;
       this.hoveredBellows = null;
       this.hoveredHearth = null;
@@ -234,6 +244,14 @@ class GameApp {
       this._setLockReadout('0/4 · 0%', 'IDLE');
     } else if (this.pointer.active) {
       this._updateHoverState();
+    }
+
+    if (previousState !== nextState) {
+      if (nextState === GAME_STATES.LEVEL_CLEAR) {
+        this.audio.playLevelClearChime();
+      } else if (nextState === GAME_STATES.GAME_OVER) {
+        this.audio.playGameOverChime(payload.cause || 'FAULT');
+      }
     }
 
     this._applyStateUI(nextState, payload);
@@ -296,6 +314,14 @@ class GameApp {
     const lower = key.toLowerCase();
     const isButtonFocused = event.target instanceof HTMLButtonElement;
 
+    // Global SFX mute toggle
+    if (lower === 'm') {
+      event.preventDefault();
+      this.audio.unlock();
+      this._toggleMute();
+      return;
+    }
+
     if (this.state === GAME_STATES.MENU && (key === 'Enter' || key === ' ')) {
       if (isButtonFocused) return;
       event.preventDefault();
@@ -342,7 +368,10 @@ class GameApp {
         const holdCode = event.code || `Digit${keyIndex}`;
         bellows.setKeyHeld(holdCode, true);
         if (!event.repeat) {
+          const pumpAmt = Math.max(0.35, bellows.getVolumeRatio());
           bellows.triggerClickPulse(0.16);
+          this.audio.playBellowsPump(pumpAmt, bellows.id);
+          this.renderer.spawnCompressionShockwave(bellows, pumpAmt);
         }
       }
       return;
@@ -358,7 +387,10 @@ class GameApp {
         this.sharedPumpKeys.add(sharedCode);
         this._syncSharedRigInputs();
         if (!event.repeat) {
+          const pumpAmt = Math.max(0.35, selected.getVolumeRatio());
           selected.triggerClickPulse(0.16);
+          this.audio.playBellowsPump(pumpAmt, selected.id);
+          this.renderer.spawnCompressionShockwave(selected, pumpAmt);
         }
       }
       return;
@@ -441,8 +473,11 @@ class GameApp {
       this.audio.unlock();
       this._selectBellows(hit);
       this.activeDragBellows = hit;
+      const pumpAmt = Math.max(0.35, hit.getVolumeRatio());
       hit.setPointerHeld(true);
       hit.triggerClickPulse(0.16);
+      this.audio.playBellowsPump(pumpAmt, hit.id);
+      this.renderer.spawnCompressionShockwave(hit, pumpAmt);
       this.hoverSnap = null;
       this._setCanvasCursor('grabbing');
 
@@ -543,6 +578,16 @@ class GameApp {
       bellows.isSelected = bellows.id === target.id;
     }
     this._syncSharedRigInputs();
+  }
+
+  _toggleMute() {
+    const nextMuted = !this.audio.isMuted();
+    this.audio.setMuted(nextMuted);
+    if (this.dom.btnMute) {
+      this.dom.btnMute.textContent = nextMuted ? 'MUTED' : 'SFX ON';
+      this.dom.btnMute.classList.toggle('is-muted', nextMuted);
+      this.dom.btnMute.setAttribute('aria-pressed', String(nextMuted));
+    }
   }
 
   _setCanvasCursor(cursor) {
@@ -818,6 +863,12 @@ class GameApp {
       : PHYSICS_CONSTANTS.FIXED_DT;
 
     this._update(dt);
+    this.audio.updateContinuous(
+      this.world,
+      dt,
+      this.state === GAME_STATES.PLAYING,
+      this.hoveredParticle,
+    );
     this.renderer.render({
       state: this.state,
       world: this.world,
@@ -847,6 +898,10 @@ class GameApp {
     // Fixed-timestep physics pipeline ready for Phase 2+ mechanics
     while (this.accumulator >= PHYSICS_CONSTANTS.FIXED_DT) {
       stepPhysics(this.world, PHYSICS_CONSTANTS.FIXED_DT);
+      if (this.world.ambientCycle?.phaseFlipped) {
+        this.audio.playPhaseShiftAlarm(this.world.ambientCycle.phase);
+        this.renderer.triggerPhaseFlipPulse(this.world.ambientCycle.phase);
+      }
       this.accumulator -= PHYSICS_CONSTANTS.FIXED_DT;
     }
 

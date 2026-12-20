@@ -195,6 +195,36 @@ body {
   color: var(--accent-amber);
 }
 
+.mute-btn {
+  appearance: none;
+  padding: 4px 8px;
+  background: var(--bg-chip);
+  border: 1px solid var(--border-steel);
+  color: var(--accent-cyan);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.mute-btn:hover {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan-soft);
+}
+
+.mute-btn.is-muted {
+  color: var(--text-muted);
+  border-color: var(--border-dim);
+}
+
+.mute-btn:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
 @keyframes cyclePulse {
   from {
     opacity: 0.55;

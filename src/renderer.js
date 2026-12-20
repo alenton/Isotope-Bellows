@@ -51,6 +51,8 @@ const BEARING_LABELS = Object.freeze([
 ]);
 
 const MONO_FONT = '"Cascadia Mono", "Consolas", ui-monospace, monospace';
+const MAX_SHOCKWAVES = 16;
+const MAX_EMBERS = 120;
 
 export class CyclotronRenderer {
   /**
@@ -73,6 +75,226 @@ export class CyclotronRenderer {
     this._staticCtx = null;
     this._cachedRingRef = null;
     this._staticDirty = true;
+
+    // Phase 10 pooled cosmetic VFX state (purely visual — never alters physics)
+    this._shockwaves = [];
+    this._embers = [];
+    this._shakeKick = 0;
+    this._shakeX = 0;
+    this._shakeY = 0;
+    this._vfxSpawnAccum = 0;
+    this._vfxSeq = 1;
+  }
+
+  /**
+   * Clear transient shockwaves, embers, and camera shake (call on reset or state exit).
+   */
+  resetVfx() {
+    this._shockwaves.length = 0;
+    this._embers.length = 0;
+    this._shakeKick = 0;
+    this._shakeX = 0;
+    this._shakeY = 0;
+    this._vfxSpawnAccum = 0;
+  }
+
+  /**
+   * Spawn a crisp expanding pneumatic compression shockwave at a bellows nozzle.
+   * @param {object} bellows
+   * @param {number} [intensity=0.85]
+   */
+  spawnCompressionShockwave(bellows, intensity = 0.85) {
+    if (!bellows) return;
+    const amt = Math.max(0.25, Math.min(1, intensity));
+    const pivotNorm = bellows.radiusNorm - bellows.laneWidthNorm * 0.27;
+    const nx = Math.cos(bellows.angleRad) * pivotNorm;
+    const ny = Math.sin(bellows.angleRad) * pivotNorm;
+
+    this._pushShockwave({
+      xNorm: nx,
+      yNorm: ny,
+      dirRad: bellows.nozzleAngleRad,
+      age: 0,
+      life: 0.34 + amt * 0.14,
+      startR: 4,
+      endR: 28 + amt * 26,
+      rgb: '112, 224, 255',
+      accentRgb: '255, 200, 102',
+      kind: 'nozzle',
+      intensity: amt,
+    });
+    this._shakeKick = Math.min(3.5, this._shakeKick + 0.75 * amt);
+  }
+
+  /**
+   * Spawn a full-chamber radial wave when the ambient phase flips.
+   * @param {'EXPANSION' | 'CONTRACTION'} nextPhase
+   */
+  triggerPhaseFlipPulse(nextPhase) {
+    const isExp = nextPhase === 'EXPANSION';
+    this._pushShockwave({
+      xNorm: 0,
+      yNorm: 0,
+      dirRad: 0,
+      age: 0,
+      life: 0.72,
+      startR: this.metrics.coreRadiusPx * 0.78,
+      endR: this.metrics.outerRadius * 1.06,
+      rgb: isExp ? '255, 146, 52' : '74, 192, 255',
+      accentRgb: isExp ? '255, 224, 148' : '202, 240, 255',
+      kind: 'ring',
+      intensity: 0.9,
+    });
+    this._shakeKick = Math.min(4.2, this._shakeKick + 2.1);
+  }
+
+  /**
+   * Spawn an ember, frost, or spark burst centered at normalized ring coords.
+   * @param {number} xNorm
+   * @param {number} yNorm
+   * @param {number} count
+   * @param {'ember' | 'frost' | 'spark'} [kind='ember']
+   * @param {number} [speedPx=65]
+   */
+  spawnEmberBurst(xNorm, yNorm, count = 6, kind = 'ember', speedPx = 65) {
+    const total = Math.max(1, Math.min(20, Math.round(count)));
+    for (let i = 0; i < total; i += 1) {
+      this._vfxSeq += 1;
+      const r1 = this._pseudoRand(this._vfxSeq * 1.37);
+      const r2 = this._pseudoRand(this._vfxSeq * 2.91 + 0.4);
+      const r3 = this._pseudoRand(this._vfxSeq * 4.13 + 0.7);
+      const angle = r1 * TWO_PI;
+      const speed = speedPx * (0.35 + r2 * 0.95);
+      const life = kind === 'spark' ? 0.22 + r3 * 0.24 : 0.45 + r3 * 0.55;
+
+      this._pushEmber({
+        xNorm,
+        yNorm,
+        vxPx: Math.cos(angle) * speed,
+        vyPx: Math.sin(angle) * speed,
+        age: 0,
+        life,
+        size: kind === 'spark' ? 1.4 + r2 * 1.6 : 1.8 + r2 * 2.6,
+        kind,
+      });
+    }
+  }
+
+  _pushShockwave(wave) {
+    if (this._shockwaves.length >= MAX_SHOCKWAVES) {
+      this._shockwaves.shift();
+    }
+    this._shockwaves.push(wave);
+  }
+
+  _pushEmber(ember) {
+    if (this._embers.length >= MAX_EMBERS) {
+      this._embers.shift();
+    }
+    this._embers.push(ember);
+  }
+
+  _pseudoRand(seed) {
+    const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  }
+
+  _updateVfx(world, dt, state, stateElapsed, reducedMotion) {
+    // 1. Decay existing shockwaves
+    let swWrite = 0;
+    for (let i = 0; i < this._shockwaves.length; i += 1) {
+      const w = this._shockwaves[i];
+      w.age += dt;
+      if (w.age < w.life) {
+        this._shockwaves[swWrite] = w;
+        swWrite += 1;
+      }
+    }
+    this._shockwaves.length = swWrite;
+
+    // 2. Advance ember / frost / spark trajectories
+    const outerR = Math.max(1, this.metrics.outerRadius);
+    let emWrite = 0;
+    for (let i = 0; i < this._embers.length; i += 1) {
+      const p = this._embers[i];
+      p.age += dt;
+      if (p.age >= p.life) continue;
+
+      const drag = Math.exp(-(p.kind === 'spark' ? 3.8 : 1.6) * dt);
+      p.vxPx *= drag;
+      p.vyPx *= drag;
+      // Embers rise gently (thermal buoyancy); frost drifts slowly downward
+      if (p.kind === 'ember') p.vyPx -= 34 * dt;
+      else if (p.kind === 'frost') p.vyPx += 22 * dt;
+
+      p.xNorm += (p.vxPx * dt) / outerR;
+      p.yNorm += (p.vyPx * dt) / outerR;
+
+      this._embers[emWrite] = p;
+      emWrite += 1;
+    }
+    this._embers.length = emWrite;
+
+    // 3. Emit continuous ambient embers/sparks from hot, freezing, or blocked sites
+    let maxHotProximity = 0;
+    let maxColdProximity = 0;
+    if (state === 'PLAYING' && world) {
+      const hearths = world.hearths || [];
+      for (const h of hearths) {
+        const tr = h.getTempRatio();
+        if (tr > 0.72) maxHotProximity = Math.max(maxHotProximity, (tr - 0.72) / 0.28);
+        if (tr < 0.28) maxColdProximity = Math.max(maxColdProximity, (0.28 - tr) / 0.28);
+      }
+
+      this._vfxSpawnAccum += dt;
+      if (this._vfxSpawnAccum >= 0.085) {
+        this._vfxSpawnAccum = 0;
+
+        for (const h of hearths) {
+          const tr = h.getTempRatio();
+          const hx = Math.cos(h.angleRad) * h.radiusNorm;
+          const hy = Math.sin(h.angleRad) * h.radiusNorm;
+
+          if (tr >= 0.72) {
+            const count = tr >= 0.88 ? 2 : 1;
+            this.spawnEmberBurst(hx, hy, count, 'ember', 44 + (tr - 0.72) * 140);
+          } else if (tr <= 0.26) {
+            this.spawnEmberBurst(hx, hy, 1, 'frost', 26 + (0.26 - tr) * 80);
+          } else if (h.incomingFlowRate > 0.35 && this._embers.length < MAX_EMBERS - 16) {
+            this.spawnEmberBurst(hx, hy, 1, 'spark', 36);
+          }
+        }
+
+        const blocked = world.blockedTransfers || [];
+        for (const bt of blocked) {
+          if (bt.flowStrength > 0.15) {
+            this.spawnEmberBurst(bt.blockedAtNorm.x, bt.blockedAtNorm.y, 1, 'spark', 72);
+          }
+        }
+      }
+    }
+
+    // 4. Compute camera shake (decays cleanly; disabled under reducedMotion)
+    this._shakeKick *= Math.exp(-9.5 * dt);
+    if (this._shakeKick < 0.04) this._shakeKick = 0;
+
+    if (reducedMotion || state !== 'PLAYING') {
+      this._shakeX = 0;
+      this._shakeY = 0;
+      return;
+    }
+
+    const thermalTremor = Math.max(maxHotProximity, maxColdProximity);
+    const tremorAmp = thermalTremor * thermalTremor * 4.2;
+    const totalAmp = Math.min(5.5, tremorAmp + this._shakeKick);
+    if (totalAmp > 0.05) {
+      // Multi-frequency deterministic tremor avoids jagged white-noise jitter
+      this._shakeX = (Math.sin(stateElapsed * 47.3) * 0.6 + Math.cos(stateElapsed * 83.1) * 0.4) * totalAmp;
+      this._shakeY = (Math.cos(stateElapsed * 53.7) * 0.6 + Math.sin(stateElapsed * 91.9) * 0.4) * totalAmp;
+    } else {
+      this._shakeX = 0;
+      this._shakeY = 0;
+    }
   }
 
   /**
@@ -136,6 +358,9 @@ export class CyclotronRenderer {
       ? 0.65
       : 0.5 + 0.5 * Math.sin(stateElapsed * (state === 'GAME_OVER' ? 4.4 : 1.7));
 
+    // Update cosmetic VFX simulation (embers, shockwaves, heat tremor)
+    this._updateVfx(world, dt, state, stateElapsed, reducedMotion);
+
     // 1. Base chamber fill & state/ambient-cycle-tinted illumination
     ctx.fillStyle = '#070a0d';
     ctx.fillRect(0, 0, width, height);
@@ -163,12 +388,16 @@ export class CyclotronRenderer {
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
 
+    // Apply subtle camera shake strictly to the cyclotron rig (never shaking UI rails!)
+    ctx.save();
+    ctx.translate(this._shakeX, this._shakeY);
+
     // 2. Cached static cyclotron geometry layer (direct fallback if no DOM)
     if (ring) {
       this._drawStaticGeometry(ctx, metrics, ring);
     }
 
-    // 3. Dynamic alignment overlays, conduit pulse pips, and center core
+    // 3. Dynamic alignment overlays, conduit pulse pips, VFX, and center core
     ctx.save();
     ctx.translate(cx, cy);
 
@@ -177,6 +406,11 @@ export class CyclotronRenderer {
     }
 
     this._drawDynamicCalibrationArcs(ctx, outerRadius, palette.primary, palette.secondary, pulse);
+
+    // Heat distortion shimmer waves during Expansion or near hot hearths
+    if (state === 'PLAYING' && !reducedMotion) {
+      this._drawThermalWaves(ctx, metrics, world, stateElapsed);
+    }
 
     if (state === 'PLAYING') {
       this._drawStabilizationRing(ctx, metrics, world.stabilization, pulse);
@@ -215,7 +449,23 @@ export class CyclotronRenderer {
       this._drawBellowsAssemblies(ctx, metrics, world.bellows, state);
     }
 
+    // Compression shockwaves & ambient phase flip rings
+    if (this._shockwaves.length > 0) {
+      this._drawShockwaves(ctx, metrics);
+    }
+
+    // Ember bursts, cryo frost shards & deflection sparks
+    if (this._embers.length > 0) {
+      this._drawEmbers(ctx, metrics);
+    }
+
     ctx.restore();
+    ctx.restore();
+
+    // Critical perimeter thermal vignette (crimson heat / ice-blue flameout warning)
+    if (state === 'PLAYING' && world.hearths?.length > 0) {
+      this._drawThermalVignette(ctx, world.hearths, pulse);
+    }
 
     // 4. Wide-viewport diegetic telemetry side rails (never overlaps ring on narrow screens)
     if (state === 'PLAYING' && width >= 1020 && ring) {
@@ -1914,5 +2164,179 @@ export class CyclotronRenderer {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(142, 178, 206, 0.92)';
     ctx.fillText(title, x + 10, y + 10.5);
+  }
+
+  _drawThermalWaves(ctx, metrics, world, stateElapsed) {
+    const { outerRadius } = metrics;
+    const cycle = world.ambientCycle;
+
+    // A. Global Expansion heat shimmer rings rippling slowly outward from reactor core
+    if (cycle && cycle.phase === 'EXPANSION' && cycle.waveValue > 0.25) {
+      const intensity = (cycle.waveValue - 0.25) / 0.75;
+      ctx.save();
+      for (let w = 0; w < 2; w += 1) {
+        const phase = (stateElapsed * 0.32 + w * 0.5) % 1;
+        const baseR = outerRadius * (0.28 + phase * 0.72);
+        const alpha = (1 - phase) * intensity * 0.14;
+        ctx.beginPath();
+        const segs = 56;
+        for (let i = 0; i <= segs; i += 1) {
+          const a = (i / segs) * TWO_PI;
+          const warp = Math.sin(a * 10 + stateElapsed * 4.5 + w * 2.1) * (2.5 + intensity * 3.5);
+          const rx = Math.cos(a) * (baseR + warp);
+          const ry = Math.sin(a) * (baseR + warp);
+          if (i === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.strokeStyle = `rgba(255, 162, 68, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // B. Local wavy mirage rings around individual scorching hearths (>72% temp)
+    const hearths = world.hearths || [];
+    for (const h of hearths) {
+      const tr = h.getTempRatio();
+      if (tr < 0.72) continue;
+      const heatAmt = (tr - 0.72) / 0.28;
+      const hx = Math.cos(h.angleRad) * h.radiusNorm * outerRadius;
+      const hy = Math.sin(h.angleRad) * h.radiusNorm * outerRadius;
+      const baseR = Math.max(18, h.laneWidthNorm * outerRadius * 0.62);
+
+      ctx.save();
+      ctx.translate(hx, hy);
+      for (let k = 0; k < 2; k += 1) {
+        const p = (stateElapsed * (0.9 + heatAmt * 0.8) + k * 0.5) % 1;
+        const r = baseR + p * (22 + heatAmt * 20);
+        const a = (1 - p) * (0.14 + heatAmt * 0.24);
+        ctx.beginPath();
+        const segs = 28;
+        for (let i = 0; i <= segs; i += 1) {
+          const ang = (i / segs) * TWO_PI;
+          const distort = Math.sin(ang * 6 + stateElapsed * 8 + k * 1.9) * (1.8 + heatAmt * 2.4);
+          const px = Math.cos(ang) * (r + distort);
+          const py = Math.sin(ang) * (r + distort);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = tr > 0.88
+          ? `rgba(255, 86, 86, ${a.toFixed(3)})`
+          : `rgba(255, 168, 72, ${a.toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  _drawShockwaves(ctx, metrics) {
+    const { outerRadius } = metrics;
+
+    for (const w of this._shockwaves) {
+      const t = Math.max(0, Math.min(1, w.age / w.life));
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      const radius = w.startR + (w.endR - w.startR) * easeOut;
+      const alpha = (1 - t) * (1 - t);
+      const cx = w.xNorm * outerRadius;
+      const cy = w.yNorm * outerRadius;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      if (w.kind === 'ring') {
+        // Full-cyclotron phase transition wave
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TWO_PI);
+        ctx.strokeStyle = `rgba(${w.rgb}, ${(alpha * 0.58).toFixed(3)})`;
+        ctx.lineWidth = 1.5 + (1 - t) * 5.5;
+        ctx.stroke();
+      } else {
+        // Crisp pneumatic bellows compression shockwave + directional air-cone puff
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TWO_PI);
+        ctx.strokeStyle = `rgba(${w.rgb}, ${(alpha * 0.62 * w.intensity).toFixed(3)})`;
+        ctx.lineWidth = 1.2 + (1 - t) * 3.0;
+        ctx.stroke();
+
+        ctx.rotate(w.dirRad);
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 1.18, -0.45, 0.45);
+        ctx.strokeStyle = `rgba(${w.accentRgb}, ${(alpha * 0.85 * w.intensity).toFixed(3)})`;
+        ctx.lineWidth = 1.6 + (1 - t) * 2.2;
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  _drawEmbers(ctx, metrics) {
+    const { outerRadius } = metrics;
+
+    ctx.save();
+    for (const p of this._embers) {
+      const t = Math.max(0, Math.min(1, p.age / p.life));
+      const alpha = 1 - t;
+      const x = p.xNorm * outerRadius;
+      const y = p.yNorm * outerRadius;
+
+      if (p.kind === 'spark') {
+        const vx = p.vxPx * 0.032;
+        const vy = p.vyPx * 0.032;
+        ctx.beginPath();
+        ctx.moveTo(x - vx, y - vy);
+        ctx.lineTo(x + vx * 0.4, y + vy * 0.4);
+        ctx.strokeStyle = `rgba(255, 232, 148, ${(alpha * 0.92).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, p.size * 0.65);
+        ctx.stroke();
+      } else if (p.kind === 'frost') {
+        ctx.fillStyle = `rgba(170, 228, 255, ${(alpha * 0.82).toFixed(3)})`;
+        const s = p.size * (0.7 + (1 - t) * 0.4);
+        ctx.fillRect(x - s * 0.5, y - s * 0.5, s, s);
+      } else {
+        // Cooling ember color shift: bright gold -> orange -> crimson
+        const color = t < 0.35
+          ? `rgba(255, 230, 142, ${(alpha * 0.95).toFixed(3)})`
+          : t < 0.72
+            ? `rgba(255, 138, 48, ${(alpha * 0.9).toFixed(3)})`
+            : `rgba(255, 68, 76, ${(alpha * 0.78).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(0.9, p.size * (1 - t * 0.45)), 0, TWO_PI);
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawThermalVignette(ctx, hearths, pulse) {
+    let hotAmt = 0;
+    let coldAmt = 0;
+    for (const h of hearths) {
+      const tr = h.getTempRatio();
+      if (tr > 0.74) hotAmt = Math.max(hotAmt, (tr - 0.74) / 0.26);
+      if (tr < 0.26) coldAmt = Math.max(coldAmt, (0.26 - tr) / 0.26);
+    }
+    const peak = Math.max(hotAmt, coldAmt);
+    if (peak < 0.04) return;
+
+    const isHot = hotAmt >= coldAmt;
+    const rgb = isHot ? '255, 62, 58' : '74, 184, 255';
+    const edgeAlpha = peak * (0.18 + pulse * 0.14);
+    const { width, height } = this;
+    const grad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      Math.min(width, height) * 0.28,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.68,
+    );
+    grad.addColorStop(0, `rgba(${rgb}, 0)`);
+    grad.addColorStop(1, `rgba(${rgb}, ${edgeAlpha.toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
   }
 }
