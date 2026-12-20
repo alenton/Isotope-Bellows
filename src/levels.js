@@ -1,15 +1,41 @@
 /**
  * G1135 — Isotope Bellows
- * Level manifest and sector configuration module (Phase 1 scaffold).
- *
- * Playable cyclotron sector definitions are added in later phases.
+ * Level manifest and sector ring topology configurations.
  */
+
+import {
+  DEFAULT_CORE_RADIUS_NORM,
+  DEFAULT_RING_LANES,
+  DEFAULT_SECTOR_COUNT,
+  DEFAULT_SNAP_STEP_DEG,
+} from './entities.js';
+
+const SECTOR_01_CONDUITS = Object.freeze([
+  // Four primary cardinal conduits bridging Core -> Hearth -> Flow -> Bellows
+  Object.freeze({ id: 'N', bearingDeg: 0, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'E', bearingDeg: 90, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'S', bearingDeg: 180, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'W', bearingDeg: 270, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+
+  // Four secondary diagonal conduits linking Hearth -> Flow -> Bellows
+  Object.freeze({ id: 'NE', bearingDeg: 45, startLane: 0, endLane: 2, connectsCore: false, kind: 'secondary' }),
+  Object.freeze({ id: 'SE', bearingDeg: 135, startLane: 0, endLane: 2, connectsCore: false, kind: 'secondary' }),
+  Object.freeze({ id: 'SW', bearingDeg: 225, startLane: 0, endLane: 2, connectsCore: false, kind: 'secondary' }),
+  Object.freeze({ id: 'NW', bearingDeg: 315, startLane: 0, endLane: 2, connectsCore: false, kind: 'secondary' }),
+]);
 
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
     code: '01',
     name: 'Calibration Ring',
+    ring: Object.freeze({
+      coreRadiusNorm: DEFAULT_CORE_RADIUS_NORM,
+      sectorCount: DEFAULT_SECTOR_COUNT,
+      snapStepDeg: DEFAULT_SNAP_STEP_DEG,
+      lanes: DEFAULT_RING_LANES,
+      conduits: SECTOR_01_CONDUITS,
+    }),
   }),
 ]);
 

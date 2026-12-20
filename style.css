@@ -515,6 +515,16 @@ body {
   color: var(--text-muted);
 }
 
+.footer-sep {
+  color: var(--border-steel);
+}
+
+.footer-polar {
+  color: var(--accent-cyan);
+  letter-spacing: 0.06em;
+  min-width: 14ch;
+}
+
 .state-debug-nav {
   display: flex;
   align-items: center;
@@ -571,7 +581,9 @@ body {
     padding: 0 10px;
   }
 
-  .footer-info {
+  .footer-info,
+  .footer-sep,
+  .footer-polar {
     display: none;
   }
 

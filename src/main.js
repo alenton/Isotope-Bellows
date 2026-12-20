@@ -5,7 +5,7 @@
  */
 
 import { AudioEngine } from './audio.js';
-import { createEmptyWorldState } from './entities.js';
+import { createEmptyWorldState, snapToRingGrid } from './entities.js';
 import { getLevelByIndex, getLevelCount } from './levels.js';
 import { PHYSICS_CONSTANTS, stepPhysics } from './physics.js';
 import { CyclotronRenderer } from './renderer.js';
@@ -40,6 +40,7 @@ function getDomRefs() {
     fpsText: document.getElementById('hud-fps'),
     dtText: document.getElementById('hud-dt'),
     viewportText: document.getElementById('hud-viewport'),
+    polarText: document.getElementById('hud-polar'),
     elapsedText: document.getElementById('hud-elapsed'),
     clearTime: document.getElementById('clear-time'),
     clearSector: document.getElementById('clear-sector'),
@@ -79,6 +80,11 @@ class GameApp {
     this.smoothedDtMs = PHYSICS_CONSTANTS.FIXED_DT * 1000;
     this.lastHudClock = '';
 
+    // Pointer hover state in logical canvas coordinates
+    this.pointer = { active: false, x: 0, y: 0 };
+    this.hoverSnap = null;
+    this.lastPolarText = '';
+
     // Accessibility motion preference
     this.motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.reducedMotion = this.motionQuery.matches;
@@ -94,6 +100,8 @@ class GameApp {
     this._onKeyDown = this._handleKeyDown.bind(this);
     this._onResize = this._handleResize.bind(this);
     this._onVisibilityChange = this._handleVisibilityChange.bind(this);
+    this._onPointerMove = this._handlePointerMove.bind(this);
+    this._onPointerLeave = this._handlePointerLeave.bind(this);
     this._onMotionChange = (event) => {
       this.reducedMotion = event.matches;
     };
@@ -101,6 +109,8 @@ class GameApp {
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('resize', this._onResize);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
+    this.dom.canvas.addEventListener('pointermove', this._onPointerMove);
+    this.dom.canvas.addEventListener('pointerleave', this._onPointerLeave);
     this.motionQuery.addEventListener('change', this._onMotionChange);
 
     if (typeof ResizeObserver === 'function') {
@@ -177,6 +187,13 @@ class GameApp {
 
     if (previousState !== nextState && nextState === GAME_STATES.PLAYING) {
       this.lastTimestamp = performance.now();
+    }
+
+    if (nextState !== GAME_STATES.PLAYING) {
+      this.hoverSnap = null;
+      this._setPolarReadout('POLAR --');
+    } else if (this.pointer.active) {
+      this._updateHoverSnap();
     }
 
     this._applyStateUI(nextState, payload);
@@ -266,6 +283,51 @@ class GameApp {
     if (this.dom.viewportText) {
       this.dom.viewportText.textContent = `${width} × ${height} @ ${dpr.toFixed(1)}x`;
     }
+
+    if (this.pointer.active && this.state === GAME_STATES.PLAYING) {
+      this._updateHoverSnap();
+    }
+  }
+
+  _handlePointerMove(event) {
+    const rect = this.dom.canvas.getBoundingClientRect();
+    this.pointer.active = true;
+    this.pointer.x = event.clientX - rect.left;
+    this.pointer.y = event.clientY - rect.top;
+
+    if (this.state === GAME_STATES.PLAYING) {
+      this._updateHoverSnap();
+    }
+  }
+
+  _handlePointerLeave() {
+    this.pointer.active = false;
+    this.hoverSnap = null;
+    this._setPolarReadout('POLAR --');
+  }
+
+  _updateHoverSnap() {
+    const snap = snapToRingGrid(
+      this.renderer.getRingMetrics(),
+      this.world.ring,
+      this.pointer.x,
+      this.pointer.y,
+    );
+    this.hoverSnap = snap;
+
+    if (snap.inBounds) {
+      const deg = String(Math.round(snap.bearingDeg)).padStart(3, '0');
+      this._setPolarReadout(`${snap.laneCode}:${snap.laneLabel} · ${deg}°`);
+    } else {
+      this._setPolarReadout('POLAR --');
+    }
+  }
+
+  _setPolarReadout(text) {
+    if (text !== this.lastPolarText && this.dom.polarText) {
+      this.lastPolarText = text;
+      this.dom.polarText.textContent = text;
+    }
   }
 
   _handleVisibilityChange() {
@@ -292,6 +354,8 @@ class GameApp {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('resize', this._onResize);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    this.dom.canvas.removeEventListener('pointermove', this._onPointerMove);
+    this.dom.canvas.removeEventListener('pointerleave', this._onPointerLeave);
     this.motionQuery.removeEventListener('change', this._onMotionChange);
     this.audio.dispose();
   }
@@ -314,6 +378,7 @@ class GameApp {
       dt,
       stateElapsed: this.stateElapsed,
       reducedMotion: this.reducedMotion,
+      hoverSnap: this.hoverSnap,
     });
     this._updateTelemetry(rawDt > 0 ? rawDt : dt);
 
