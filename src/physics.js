@@ -344,6 +344,11 @@ export function stepThermalTransfer(world, dt) {
   } else {
     world.blockedTransfers.length = 0;
   }
+  if (!Array.isArray(world.couplerFlows)) {
+    world.couplerFlows = [];
+  } else {
+    world.couplerFlows.length = 0;
+  }
 
   // Route pressurized bellows airflow onto aligned, unoccluded, unblocked hearths
   if (Array.isArray(bellowsList)) {
@@ -409,6 +414,76 @@ export function stepThermalTransfer(world, dt) {
           fromNorm: hit.fromNorm,
           toNorm: hit.toNorm,
         });
+      }
+    }
+  }
+
+  // Apply cross-ring thermal bridge couplers (e.g. 35% of Hearth A direct heat bleeds into Hearth B)
+  const couplers = world.couplers;
+  if (Array.isArray(couplers) && couplers.length > 0) {
+    const hearthById = new Map();
+    const directHeatById = new Map();
+    for (const hearth of hearths) {
+      hearthById.set(hearth.id, hearth);
+      directHeatById.set(hearth.id, hearth.incomingHeatRate);
+    }
+
+    for (const coupler of couplers) {
+      const fromH = hearthById.get(coupler.fromHearthId);
+      const toH = hearthById.get(coupler.toHearthId);
+      if (!fromH || !toH) continue;
+
+      const srcDirect = directHeatById.get(fromH.id) || 0;
+      if (srcDirect > 0.05) {
+        const bleedHeat = srcDirect * coupler.bleedRatio;
+        const strength = clamp(bleedHeat / 80, 0, 1);
+        toH.addCoupledHeat(bleedHeat, strength, fromH.id);
+        world.couplerFlows.push({
+          id: coupler.id,
+          fromHearthId: fromH.id,
+          toHearthId: toH.id,
+          bleedRatio: coupler.bleedRatio,
+          heatRate: bleedHeat,
+          strength,
+          fromAngleRad: fromH.angleRad,
+          toAngleRad: toH.angleRad,
+          radiusNorm: (fromH.radiusNorm + toH.radiusNorm) * 0.5,
+          bidirectional: Boolean(coupler.bidirectional),
+        });
+      } else {
+        world.couplerFlows.push({
+          id: coupler.id,
+          fromHearthId: fromH.id,
+          toHearthId: toH.id,
+          bleedRatio: coupler.bleedRatio,
+          heatRate: 0,
+          strength: 0,
+          fromAngleRad: fromH.angleRad,
+          toAngleRad: toH.angleRad,
+          radiusNorm: (fromH.radiusNorm + toH.radiusNorm) * 0.5,
+          bidirectional: Boolean(coupler.bidirectional),
+        });
+      }
+
+      if (coupler.bidirectional) {
+        const revDirect = directHeatById.get(toH.id) || 0;
+        if (revDirect > 0.05) {
+          const revBleed = revDirect * coupler.bleedRatio;
+          const revStrength = clamp(revBleed / 80, 0, 1);
+          fromH.addCoupledHeat(revBleed, revStrength, toH.id);
+          world.couplerFlows.push({
+            id: `${coupler.id}-rev`,
+            fromHearthId: toH.id,
+            toHearthId: fromH.id,
+            bleedRatio: coupler.bleedRatio,
+            heatRate: revBleed,
+            strength: revStrength,
+            fromAngleRad: toH.angleRad,
+            toAngleRad: fromH.angleRad,
+            radiusNorm: (fromH.radiusNorm + toH.radiusNorm) * 0.5,
+            bidirectional: true,
+          });
+        }
       }
     }
   }

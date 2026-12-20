@@ -765,6 +765,7 @@ export class Hearth {
 
     // Per-step thermodynamic accumulators
     this.incomingHeatRate = 0;
+    this.coupledHeatRate = 0;
     this.incomingFlowRate = 0;
     this.heatRateNet = 0;
     this.activeSources = [];
@@ -776,6 +777,7 @@ export class Hearth {
    */
   beginThermalStep() {
     this.incomingHeatRate = 0;
+    this.coupledHeatRate = 0;
     this.incomingFlowRate = 0;
     this.activeSources.length = 0;
   }
@@ -792,6 +794,23 @@ export class Hearth {
     this.incomingFlowRate = Math.min(1, this.incomingFlowRate + Math.max(0, flowStrength));
     if (sourceId && !this.activeSources.includes(sourceId)) {
       this.activeSources.push(sourceId);
+    }
+  }
+
+  /**
+   * Accumulate secondary bleed heat received through a thermal bridge coupler pipe.
+   * @param {number} heatRate Bled heat flux (°K / s).
+   * @param {number} flowStrength Normalized visual strength [0, 1].
+   * @param {string} sourceHearthId Upstream hearth ID.
+   */
+  addCoupledHeat(heatRate, flowStrength, sourceHearthId) {
+    if (!Number.isFinite(heatRate) || heatRate <= 0) return;
+    this.coupledHeatRate += heatRate;
+    this.incomingHeatRate += heatRate;
+    this.incomingFlowRate = Math.min(1, this.incomingFlowRate + Math.max(0, flowStrength) * 0.65);
+    const label = `COUPLE:${sourceHearthId}`;
+    if (sourceHearthId && !this.activeSources.includes(label)) {
+      this.activeSources.push(label);
     }
   }
 
@@ -1092,6 +1111,13 @@ export function createEmptyWorldState(levelConfig = null) {
   }
   const hearths = (levelConfig?.hearths || []).map((cfg) => new Hearth(cfg, ring));
   const emitters = (levelConfig?.emitters || []).map((cfg) => new ParticleEmitter(cfg, ring));
+  const couplers = (levelConfig?.couplers || []).map((cfg) => ({
+    id: cfg.id,
+    fromHearthId: cfg.fromHearthId,
+    toHearthId: cfg.toHearthId,
+    bleedRatio: clamp(cfg.bleedRatio ?? 0.35, 0, 1),
+    bidirectional: Boolean(cfg.bidirectional),
+  }));
   const ambientCycle = createAmbientCycleState(levelConfig?.ambientCycle || null);
   const ambientTemp = levelConfig?.ambientCycle
     ? ambientCycle.ambientTemp
@@ -1111,6 +1137,8 @@ export function createEmptyWorldState(levelConfig = null) {
     bellows,
     nozzles: [],
     hearths,
+    couplers,
+    couplerFlows: [],
     emitters,
     transfers: [],
     blockedTransfers: [],

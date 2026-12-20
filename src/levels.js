@@ -218,6 +218,116 @@ const LEVEL_02_EMITTERS = Object.freeze([
   }),
 ]);
 
+// ---------------------------------------------------------------------------
+// Level 3: Cross-Ring Thermal Couplers
+// 3-rig symmetric triangle (300° / 60° / 180°). Thermal bridge pipe links
+// H1 -> H2 so heating H1 bleeds 35% of its incoming airflow heat into H2.
+// ---------------------------------------------------------------------------
+const LEVEL_03_CONDUITS = Object.freeze([
+  Object.freeze({ id: 'NW', bearingDeg: 300, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'NE', bearingDeg: 60, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+  Object.freeze({ id: 'S', bearingDeg: 180, startLane: 0, endLane: 2, connectsCore: true, kind: 'primary' }),
+]);
+
+const LEVEL_03_BELLOWS = Object.freeze([
+  Object.freeze({
+    id: 'B1',
+    keyIndex: 1,
+    laneIndex: 2,
+    bearingDeg: 300,
+    halfLifeSec: 2.2,
+    maxVolume: 1.0,
+    intakeRate: 0.66,
+    pressurePerVolume: 62,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+  Object.freeze({
+    id: 'B2',
+    keyIndex: 2,
+    laneIndex: 2,
+    bearingDeg: 60,
+    halfLifeSec: 2.1,
+    maxVolume: 1.0,
+    intakeRate: 0.66,
+    pressurePerVolume: 60,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+  Object.freeze({
+    id: 'B3',
+    keyIndex: 3,
+    laneIndex: 2,
+    bearingDeg: 180,
+    halfLifeSec: 2.3,
+    maxVolume: 1.0,
+    intakeRate: 0.66,
+    pressurePerVolume: 62,
+    nozzleOffsetDeg: 0,
+    maxNozzleOffsetDeg: 45,
+  }),
+]);
+
+const LEVEL_03_HEARTHS = Object.freeze([
+  Object.freeze({
+    id: 'H1',
+    laneIndex: 0,
+    bearingDeg: 300,
+    linkedBellowsIds: Object.freeze(['B1']),
+    initialTemp: 580,
+    safeMin: 470,
+    safeMax: 730,
+    thermalMass: 1.2,
+    coolingCoeff: 0.22,
+  }),
+  Object.freeze({
+    id: 'H2',
+    laneIndex: 0,
+    bearingDeg: 60,
+    linkedBellowsIds: Object.freeze(['B2']),
+    initialTemp: 540,
+    safeMin: 470,
+    safeMax: 730,
+    thermalMass: 1.15,
+    coolingCoeff: 0.22,
+  }),
+  Object.freeze({
+    id: 'H3',
+    laneIndex: 0,
+    bearingDeg: 180,
+    linkedBellowsIds: Object.freeze(['B3']),
+    initialTemp: 590,
+    safeMin: 480,
+    safeMax: 730,
+    thermalMass: 1.25,
+    coolingCoeff: 0.21,
+  }),
+]);
+
+const LEVEL_03_COUPLERS = Object.freeze([
+  Object.freeze({
+    id: 'C1',
+    fromHearthId: 'H1',
+    toHearthId: 'H2',
+    bleedRatio: 0.35,
+    bidirectional: false,
+  }),
+]);
+
+const LEVEL_03_EMITTERS = Object.freeze([
+  Object.freeze({
+    id: 'E1',
+    laneIndex: 1,
+    bearingDeg: 0,
+    orbitSpeedDegPerSec: 16,
+    spawnIntervalSec: 0.44,
+    segmentArcDeg: 13,
+    halfLifeSec: 1.9,
+    blockingThreshold: 0.25,
+    expireThreshold: 0.08,
+  }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
@@ -280,6 +390,38 @@ export const LEVEL_MANIFEST = Object.freeze([
     bellows: LEVEL_02_BELLOWS,
     hearths: LEVEL_02_HEARTHS,
     emitters: LEVEL_02_EMITTERS,
+  }),
+  Object.freeze({
+    id: 3,
+    code: '03',
+    name: 'Cross-Ring Thermal Couplers',
+    subtitle: 'Heating H1 bleeds 35% into H2 across the bridge pipe — stagger your pumps.',
+    tutorialMode: false,
+    stabilization: Object.freeze({
+      targetSec: 12.0,
+      decayRate: 0.45,
+    }),
+    ambientCycle: Object.freeze({
+      waveform: 'sine',
+      periodSec: 16.0,
+      baseTemp: 210,
+      amplitude: 205,
+      minTemp: 0,
+      maxTemp: 900,
+      phaseOffset: 0,
+      warningWindowSec: 2.0,
+    }),
+    ring: Object.freeze({
+      coreRadiusNorm: DEFAULT_CORE_RADIUS_NORM,
+      sectorCount: DEFAULT_SECTOR_COUNT,
+      snapStepDeg: DEFAULT_SNAP_STEP_DEG,
+      lanes: DEFAULT_RING_LANES,
+      conduits: LEVEL_03_CONDUITS,
+    }),
+    bellows: LEVEL_03_BELLOWS,
+    hearths: LEVEL_03_HEARTHS,
+    couplers: LEVEL_03_COUPLERS,
+    emitters: LEVEL_03_EMITTERS,
   }),
 ]);
 

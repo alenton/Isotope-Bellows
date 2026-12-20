@@ -11,6 +11,7 @@
 import {
   DEG_TO_RAD,
   TWO_PI,
+  angularDistance,
   bearingDegToRad,
   computeRingMetrics,
   polarToCartesian,
@@ -437,6 +438,11 @@ export class CyclotronRenderer {
     // Orbiting radioactive leak emitters
     if (Array.isArray(world.emitters) && world.emitters.length > 0) {
       this._drawParticleEmitters(ctx, metrics, world.emitters, pulse);
+    }
+
+    // Cross-ring thermal bridge coupler pipes linking hearths
+    if (Array.isArray(world.couplers) && world.couplers.length > 0) {
+      this._drawThermalCouplers(ctx, metrics, world, stateElapsed, reducedMotion);
     }
 
     // Linked volatile isotope hearths mounted on L0:HEARTH
@@ -1881,6 +1887,115 @@ export class CyclotronRenderer {
       ctx.strokeStyle = '#ff6b5a';
       ctx.lineWidth = 1.8;
       ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  _drawThermalCouplers(ctx, metrics, world, stateElapsed, reducedMotion) {
+    const { outerRadius } = metrics;
+    const hearths = world.hearths || [];
+    const hearthById = new Map();
+    for (const h of hearths) hearthById.set(h.id, h);
+
+    // Build lookup of peak live flow per coupler ID
+    const flowById = new Map();
+    for (const flow of world.couplerFlows || []) {
+      flowById.set(flow.id, flow);
+    }
+
+    for (const coupler of world.couplers) {
+      const fromH = hearthById.get(coupler.fromHearthId);
+      const toH = hearthById.get(coupler.toHearthId);
+      if (!fromH || !toH) continue;
+
+      const r = ((fromH.radiusNorm + toH.radiusNorm) * 0.5) * outerRadius;
+      const delta = angularDistance(fromH.angleRad, toH.angleRad);
+      const startA = fromH.angleRad;
+      const endA = fromH.angleRad + delta;
+      const ccw = delta < 0;
+      const flow = flowById.get(coupler.id);
+      const strength = flow?.strength ?? 0;
+
+      // 1. Machined riveted bridge pipe casing along the hearth ring arc
+      ctx.save();
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, startA, endA, ccw);
+      ctx.strokeStyle = 'rgba(26, 20, 16, 0.96)';
+      ctx.lineWidth = 11;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r, startA, endA, ccw);
+      ctx.strokeStyle = strength > 0.05
+        ? `rgba(255, 162, 62, ${(0.52 + strength * 0.4).toFixed(3)})`
+        : 'rgba(138, 102, 72, 0.68)';
+      ctx.lineWidth = 8.5;
+      ctx.stroke();
+
+      // Inner dark thermal bore
+      ctx.beginPath();
+      ctx.arc(0, 0, r, startA, endA, ccw);
+      ctx.strokeStyle = 'rgba(18, 12, 8, 0.9)';
+      ctx.lineWidth = 4.6;
+      ctx.stroke();
+
+      // 2. Molten bleed stream glow & directional flow chevrons (fromH -> toH)
+      if (strength > 0.02) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r, startA, endA, ccw);
+        ctx.strokeStyle = `rgba(255, 134, 42, ${(0.35 + strength * 0.6).toFixed(3)})`;
+        ctx.lineWidth = 3 + strength * 2.2;
+        ctx.stroke();
+      }
+
+      const chevronCount = 4;
+      const flowSpeed = strength > 0.02 ? (0.45 + strength * 1.4) : 0;
+      const dirSign = delta >= 0 ? 1 : -1;
+      for (let i = 0; i < chevronCount; i += 1) {
+        const u = reducedMotion || flowSpeed === 0
+          ? (i + 0.5) / chevronCount
+          : ((i / chevronCount) + stateElapsed * flowSpeed) % 1;
+        const angle = startA + delta * u;
+        const cx = Math.cos(angle) * r;
+        const cy = Math.sin(angle) * r;
+        const tangentAngle = angle + dirSign * (Math.PI * 0.5);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(tangentAngle);
+        ctx.beginPath();
+        ctx.moveTo(-3.2, -3.2);
+        ctx.lineTo(2.4, 0);
+        ctx.lineTo(-3.2, 3.2);
+        ctx.strokeStyle = strength > 0.02
+          ? `rgba(255, 240, 186, ${(0.55 + strength * 0.45).toFixed(3)})`
+          : 'rgba(198, 148, 96, 0.52)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3. Compact midpoint bleed ratio badge (e.g. "35% ->")
+      const midA = startA + delta * 0.5;
+      const bx = Math.cos(midA) * (r + 16);
+      const by = Math.sin(midA) * (r + 16);
+      const pct = Math.round(coupler.bleedRatio * 100);
+      const badgeText = `${fromH.id}→${toH.id} ${pct}%`;
+      ctx.font = `700 8.5px ${MONO_FONT}`;
+      const bw = ctx.measureText(badgeText).width + 10;
+      ctx.fillStyle = 'rgba(12, 10, 8, 0.92)';
+      ctx.fillRect(bx - bw * 0.5, by - 7.5, bw, 15);
+      ctx.strokeStyle = strength > 0.05
+        ? 'rgba(255, 162, 62, 0.9)'
+        : 'rgba(138, 102, 72, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx - bw * 0.5, by - 7.5, bw, 15);
+      ctx.fillStyle = strength > 0.05 ? '#ffd485' : '#cfa67e';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeText, bx, by + 0.5);
 
       ctx.restore();
     }
