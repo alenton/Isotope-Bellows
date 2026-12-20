@@ -84,6 +84,7 @@ class GameApp {
     this.pointer = { active: false, x: 0, y: 0, downX: 0, downY: 0, id: null };
     this.hoverSnap = null;
     this.hoveredBellows = null;
+    this.hoveredHearth = null;
     this.activeDragBellows = null;
     this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
     this.lastPolarText = '';
@@ -178,6 +179,7 @@ class GameApp {
   startRun() {
     this._releaseAllInputs();
     this.hoveredBellows = null;
+    this.hoveredHearth = null;
     this.hoverSnap = null;
     this.world = createEmptyWorldState(getLevelByIndex(this.levelIndex));
     this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
@@ -212,6 +214,7 @@ class GameApp {
       this._releaseAllInputs();
       this.hoverSnap = null;
       this.hoveredBellows = null;
+      this.hoveredHearth = null;
       this._setPolarReadout('POLAR --');
     } else if (this.pointer.active) {
       this._updateHoverState();
@@ -434,6 +437,16 @@ class GameApp {
     return null;
   }
 
+  _hitTestHearth(x, y) {
+    const metrics = this.renderer.getRingMetrics();
+    for (const hearth of this.world.hearths) {
+      if (hearth.hitTest(metrics, x, y, 6)) {
+        return hearth;
+      }
+    }
+    return null;
+  }
+
   _handleResize() {
     const rect = this.dom.stageWrap.getBoundingClientRect();
     const width = Math.max(1, Math.floor(rect.width));
@@ -486,21 +499,41 @@ class GameApp {
       this.hoveredBellows.isHovered = false;
       this.hoveredBellows = null;
     }
+    if (this.hoveredHearth) {
+      this.hoveredHearth.isHovered = false;
+      this.hoveredHearth = null;
+    }
     if (!this.activeDragBellows) {
       this._setPolarReadout('POLAR --');
     }
   }
 
   _updateHoverState() {
-    const hit = this._hitTestBellows(this.pointer.x, this.pointer.y);
+    const hitBellows = this._hitTestBellows(this.pointer.x, this.pointer.y);
     for (const bellows of this.world.bellows) {
-      bellows.isHovered = bellows === hit;
+      bellows.isHovered = bellows === hitBellows;
     }
-    this.hoveredBellows = hit;
+    this.hoveredBellows = hitBellows;
 
-    if (hit) {
+    if (hitBellows) {
+      if (this.hoveredHearth) {
+        this.hoveredHearth.isHovered = false;
+        this.hoveredHearth = null;
+      }
       this.hoverSnap = null;
-      this._updateBellowsTelemetry(hit);
+      this._updateBellowsTelemetry(hitBellows);
+      return;
+    }
+
+    const hitHearth = this._hitTestHearth(this.pointer.x, this.pointer.y);
+    for (const hearth of this.world.hearths) {
+      hearth.isHovered = hearth === hitHearth;
+    }
+    this.hoveredHearth = hitHearth;
+
+    if (hitHearth) {
+      this.hoverSnap = null;
+      this._updateHearthTelemetry(hitHearth);
       return;
     }
 
@@ -523,6 +556,13 @@ class GameApp {
         this._setPolarReadout('POLAR --');
       }
     }
+  }
+
+  _updateHearthTelemetry(hearth) {
+    const sign = hearth.heatRateNet >= 0.5 ? '+' : '';
+    this._setPolarReadout(
+      `${hearth.id} ${Math.round(hearth.temp)}°K [${Math.round(hearth.safeMin)}–${Math.round(hearth.safeMax)}] ${sign}${Math.round(hearth.heatRateNet)}°/s ${hearth.getThermalState()}`,
+    );
   }
 
   _updateBellowsTelemetry(bellows) {
@@ -627,10 +667,16 @@ class GameApp {
       this.dom.elapsedText.textContent = formattedClock;
     }
 
-    // Keep live bellows decay readout fresh while hovering/dragging a rig or idling outside ring
-    const focusedBellows = this.activeDragBellows || this.hoveredBellows || (!this.hoverSnap?.inBounds ? this._getSelectedBellows() : null);
-    if (focusedBellows) {
-      this._updateBellowsTelemetry(focusedBellows);
+    // Keep live bellows or hearth telemetry fresh while hovered/dragging/idle
+    if (this.activeDragBellows || this.hoveredBellows) {
+      this._updateBellowsTelemetry(this.activeDragBellows || this.hoveredBellows);
+    } else if (this.hoveredHearth) {
+      this._updateHearthTelemetry(this.hoveredHearth);
+    } else if (!this.hoverSnap?.inBounds) {
+      const selected = this._getSelectedBellows();
+      if (selected) {
+        this._updateBellowsTelemetry(selected);
+      }
     }
   }
 

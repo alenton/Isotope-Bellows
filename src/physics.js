@@ -1,9 +1,12 @@
 /**
  * G1135 — Isotope Bellows
- * Core physics simulation module (Phase 3 — Half-Life Decay Physics).
+ * Core physics simulation module (Phase 4 — Thermodynamic Transfer).
  *
- * Implements exact exponential half-life decay:
- *   P(t) = P_0 * (0.5)^(t / t_{1/2})
+ * Implements:
+ * - Exact exponential half-life decay: P(t) = P_0 * (0.5)^(t / t_{1/2})
+ * - Aligned bellows -> hearth line-of-sight airflow coupling with core occlusion
+ * - Closed-form Newton cooling/heating thermal integrator with inertia:
+ *     C * dT/dt = Q_airflow - k_cool * (T - T_amb)
  */
 
 export const PHYSICS_CONSTANTS = Object.freeze({
@@ -12,6 +15,25 @@ export const PHYSICS_CONSTANTS = Object.freeze({
   MAX_ACCUMULATED_DT: 0.25,
   MIN_HALF_LIFE_SEC: 0.05,
 });
+
+export const THERMAL_CONSTANTS = Object.freeze({
+  MIN_TEMP: 0,
+  MAX_TEMP: 1000,
+  BASE_AMBIENT_TEMP: 180,
+  SAFE_MIN_DEFAULT: 480,
+  SAFE_MAX_DEFAULT: 720,
+  INITIAL_TEMP_DEFAULT: 580,
+  DEFAULT_THERMAL_MASS: 1.15,
+  DEFAULT_COOLING_COEFF: 0.22,
+  HEAT_GAIN_COEFF: 1.72,
+  ALIGNMENT_FULL_ANGLE_DEG: 5,
+  ALIGNMENT_HALF_ANGLE_DEG: 20,
+  MIN_ACTIVE_PRESSURE: 0.25,
+  REFERENCE_DISTANCE_NORM: 0.48,
+});
+
+const DEG_TO_RAD = Math.PI / 180;
+const TWO_PI = Math.PI * 2;
 
 /**
  * Clamp a numeric value cleanly between `min` and `max`.
@@ -23,6 +45,19 @@ export const PHYSICS_CONSTANTS = Object.freeze({
 export function clamp(value, min, max) {
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * Signed shortest angular distance in [-π, π].
+ * @param {number} fromRad
+ * @param {number} toRad
+ * @returns {number}
+ */
+function signedAngleDelta(fromRad, toRad) {
+  let diff = (toRad - fromRad) % TWO_PI;
+  if (diff > Math.PI) diff -= TWO_PI;
+  if (diff < -Math.PI) diff += TWO_PI;
+  return diff;
 }
 
 /**
@@ -39,8 +74,6 @@ export function halfLifeFactor(dt, halfLifeSec) {
 
 /**
  * Apply exact exponential half-life decay to a scalar quantity.
- * Because (0.5)^(a/h) * (0.5)^(b/h) === (0.5)^((a+b)/h), fixed-step
- * application matches closed-form decay P(t) = P_0 * (0.5)^(t / t_{1/2}).
  * @param {number} value Initial quantity P_0.
  * @param {number} dt Elapsed time t in seconds.
  * @param {number} halfLifeSec Half-life t_{1/2} in seconds.
@@ -49,6 +82,198 @@ export function halfLifeFactor(dt, halfLifeSec) {
 export function applyHalfLifeDecay(value, dt, halfLifeSec) {
   if (!Number.isFinite(value) || value <= 0) return 0;
   return value * halfLifeFactor(dt, halfLifeSec);
+}
+
+/**
+ * Check whether the line segment (x1, y1) -> (x2, y2) is occluded by a disk
+ * centered at the origin with radius `occluderRadius`.
+ * @returns {boolean} True if blocked by the central reactor core.
+ */
+export function isSegmentBlockedByOriginDisk(x1, y1, x2, y2, occluderRadius) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-8) return false;
+
+  const t = clamp(-(x1 * dx + y1 * dy) / lenSq, 0, 1);
+  const nearestX = x1 + dx * t;
+  const nearestY = y1 + dy * t;
+  return nearestX * nearestX + nearestY * nearestY < occluderRadius * occluderRadius;
+}
+
+/**
+ * Advance a thermal node temperature using exact closed-form integration
+ * for Newton cooling plus constant incoming heat flux Q_in over step `dt`:
+ *   C * dT/dt = Q_in - k_cool * (T - T_amb)
+ *
+ * @param {number} temp Current temperature (°K).
+ * @param {number} incomingHeatRate Incoming heat flux Q_in (°K / s).
+ * @param {number} ambientTemp Ambient sink temperature T_amb (°K).
+ * @param {number} coolingCoeff Cooling coefficient k_cool (1 / s).
+ * @param {number} thermalMass Thermal inertia C (> 0).
+ * @param {number} dt Step duration in seconds.
+ * @param {number} [minTemp=THERMAL_CONSTANTS.MIN_TEMP]
+ * @param {number} [maxTemp=THERMAL_CONSTANTS.MAX_TEMP]
+ * @returns {number} Updated temperature clamped to [minTemp, maxTemp].
+ */
+export function integrateTemperature(
+  temp,
+  incomingHeatRate,
+  ambientTemp,
+  coolingCoeff,
+  thermalMass,
+  dt,
+  minTemp = THERMAL_CONSTANTS.MIN_TEMP,
+  maxTemp = THERMAL_CONSTANTS.MAX_TEMP,
+) {
+  if (!Number.isFinite(dt) || dt <= 0) return clamp(temp, minTemp, maxTemp);
+  const safeMass = Math.max(0.05, thermalMass);
+  const safeCool = Math.max(0, coolingCoeff);
+
+  if (safeCool < 1e-6) {
+    return clamp(temp + (incomingHeatRate / safeMass) * dt, minTemp, maxTemp);
+  }
+
+  const equilibrium = ambientTemp + incomingHeatRate / safeCool;
+  const nextTemp = equilibrium + (temp - equilibrium) * Math.exp(-(safeCool / safeMass) * dt);
+  return clamp(nextTemp, minTemp, maxTemp);
+}
+
+/**
+ * Evaluate normalized airflow alignment and transfer efficiency between a
+ * bellows nozzle and a hearth in normalized cyclotron ring coordinates.
+ * @param {object} bellows
+ * @param {object} hearth
+ * @param {number} coreRadiusNorm Central reactor core occlusion radius.
+ */
+export function evaluateAirflowAlignment(bellows, hearth, coreRadiusNorm) {
+  // Nozzle pivot sits slightly inward from the bellows lane centerline
+  const pivotR = bellows.radiusNorm - bellows.laneWidthNorm * 0.27;
+  const fromX = Math.cos(bellows.angleRad) * pivotR;
+  const fromY = Math.sin(bellows.angleRad) * pivotR;
+
+  const toX = Math.cos(hearth.angleRad) * hearth.radiusNorm;
+  const toY = Math.sin(hearth.angleRad) * hearth.radiusNorm;
+
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const distNorm = Math.hypot(dx, dy);
+  if (distNorm < 1e-4) return null;
+
+  // Reject paths blocked by the solid central reactor core well
+  if (isSegmentBlockedByOriginDisk(fromX, fromY, toX, toY, coreRadiusNorm * 0.94)) {
+    return null;
+  }
+
+  const targetAngle = Math.atan2(dy, dx);
+  const absDeltaDeg = Math.abs(signedAngleDelta(bellows.nozzleAngleRad, targetAngle)) / DEG_TO_RAD;
+  const halfCone = THERMAL_CONSTANTS.ALIGNMENT_HALF_ANGLE_DEG;
+  if (absDeltaDeg >= halfCone) return null;
+
+  const fullAngle = THERMAL_CONSTANTS.ALIGNMENT_FULL_ANGLE_DEG;
+  let alignment = 1;
+  if (absDeltaDeg > fullAngle) {
+    const t = (absDeltaDeg - fullAngle) / Math.max(1e-3, halfCone - fullAngle);
+    // Smooth cosine taper from 1.0 (dead-on) to 0.0 (cone edge)
+    alignment = Math.cos(t * Math.PI * 0.5);
+    alignment *= alignment;
+  }
+
+  // Gentle distance falloff: straight conduit (~0.48) => 1.0; adjacent cross-feed (~0.98) => ~0.79
+  const distExcess = Math.max(0, distNorm - THERMAL_CONSTANTS.REFERENCE_DISTANCE_NORM);
+  const distanceFactor = clamp(1 / (1 + distExcess * 0.54), 0.45, 1.0);
+
+  return {
+    alignment,
+    distanceFactor,
+    distNorm,
+    absDeltaDeg,
+    fromNorm: { x: fromX, y: fromY },
+    toNorm: { x: toX, y: toY },
+  };
+}
+
+/**
+ * Compute thermodynamic airflow heat transfers from all active bellows
+ * into aligned hearths and advance hearth temperatures.
+ * @param {object} world
+ * @param {number} dt Fixed delta time in seconds.
+ */
+export function stepThermalTransfer(world, dt) {
+  const hearths = world.hearths;
+  const bellowsList = world.bellows;
+  if (!Array.isArray(hearths) || hearths.length === 0) return;
+
+  const ambientTemp = Number.isFinite(world.ambientTemp)
+    ? world.ambientTemp
+    : THERMAL_CONSTANTS.BASE_AMBIENT_TEMP;
+  const coreRadiusNorm = world.ring?.coreRadiusNorm ?? 0.24;
+
+  // Reset per-step accumulators
+  for (const hearth of hearths) {
+    hearth.beginThermalStep();
+  }
+  if (!Array.isArray(world.transfers)) {
+    world.transfers = [];
+  } else {
+    world.transfers.length = 0;
+  }
+
+  // Route pressurized bellows airflow onto aligned, unoccluded hearths
+  if (Array.isArray(bellowsList)) {
+    for (const bellows of bellowsList) {
+      if (bellows.pressure < THERMAL_CONSTANTS.MIN_ACTIVE_PRESSURE) continue;
+
+      const candidates = [];
+      let totalWeight = 0;
+
+      for (const hearth of hearths) {
+        const hit = evaluateAirflowAlignment(bellows, hearth, coreRadiusNorm);
+        if (!hit || hit.alignment < 0.02) continue;
+        candidates.push({ hearth, hit });
+        totalWeight += hit.alignment;
+      }
+
+      if (candidates.length === 0) continue;
+
+      // Normalize across multiple simultaneous targets so energy is conserved
+      const splitScale = totalWeight > 1 ? 1 / totalWeight : 1;
+      const pressureRatio = bellows.getPressureRatio();
+
+      for (const { hearth, hit } of candidates) {
+        const effectiveShare = hit.alignment * splitScale;
+        const heatRate =
+          bellows.pressure *
+          THERMAL_CONSTANTS.HEAT_GAIN_COEFF *
+          effectiveShare *
+          hit.distanceFactor *
+          hearth.absorbCoeff;
+
+        const flowStrength = clamp(pressureRatio * effectiveShare * hit.distanceFactor, 0, 1);
+        const isPrimaryLink = hearth.linkedBellowsIds.includes(bellows.id);
+
+        hearth.addHeatInput(heatRate, flowStrength, bellows.id);
+
+        world.transfers.push({
+          bellowsId: bellows.id,
+          hearthId: hearth.id,
+          alignment: hit.alignment,
+          distanceFactor: hit.distanceFactor,
+          heatRate,
+          flowStrength,
+          pressureRatio,
+          isPrimaryLink,
+          fromNorm: hit.fromNorm,
+          toNorm: hit.toNorm,
+        });
+      }
+    }
+  }
+
+  // Integrate every hearth with exact exponential cooling/heating + thermal inertia
+  for (const hearth of hearths) {
+    hearth.step(dt, ambientTemp);
+  }
 }
 
 /**
@@ -64,4 +289,6 @@ export function stepPhysics(world, dt) {
       bellows.step(dt);
     }
   }
+
+  stepThermalTransfer(world, dt);
 }

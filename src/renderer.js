@@ -173,9 +173,19 @@ export class CyclotronRenderer {
     this._drawDynamicCalibrationArcs(ctx, outerRadius, palette.primary, palette.secondary, pulse);
 
     if (state === 'PLAYING') {
-      this._drawActiveCoreReticle(ctx, metrics, palette.primary, world.cycleTime, pulse);
+      this._drawActiveCoreReticle(ctx, metrics, palette.primary, world.cycleTime, world.ambientTemp, pulse);
     } else {
       this._drawStandbyCore(ctx, metrics.coreRadiusPx * 0.66, palette.primary, pulse);
+    }
+
+    // Active pressurized airflow streams between aligned bellows and hearths
+    if (Array.isArray(world.transfers) && world.transfers.length > 0) {
+      this._drawAirflowTransfers(ctx, metrics, world.transfers, stateElapsed, reducedMotion);
+    }
+
+    // Linked volatile isotope hearths mounted on L0:HEARTH
+    if (Array.isArray(world.hearths) && world.hearths.length > 0) {
+      this._drawHearths(ctx, metrics, world.hearths, state, pulse);
     }
 
     // Half-life bellows assemblies mounted on L2:BELLOWS
@@ -650,7 +660,7 @@ export class CyclotronRenderer {
     ctx.stroke();
   }
 
-  _drawActiveCoreReticle(ctx, metrics, primaryRgb, cycleTime, pulse) {
+  _drawActiveCoreReticle(ctx, metrics, primaryRgb, cycleTime, ambientTemp, pulse) {
     const coreR = metrics.coreRadiusPx * 0.74;
 
     ctx.beginPath();
@@ -663,14 +673,21 @@ export class CyclotronRenderer {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const titleSize = Math.max(9, Math.min(11, Math.round(metrics.outerRadius * 0.042)));
+    const titleSize = Math.max(9, Math.min(11, Math.round(metrics.outerRadius * 0.04)));
     ctx.font = `700 ${titleSize}px ${MONO_FONT}`;
     ctx.fillStyle = 'rgba(230, 239, 246, 0.92)';
-    ctx.fillText('RING ACTIVE', 0, -7);
+    ctx.fillText('RING ACTIVE', 0, -10);
 
-    ctx.font = `500 ${Math.max(8, titleSize - 1)}px ${MONO_FONT}`;
-    ctx.fillStyle = `rgba(${primaryRgb}, 0.88)`;
-    ctx.fillText(`T+${cycleTime.toFixed(1)}S`, 0, 8);
+    const subSize = Math.max(8, titleSize - 1);
+    ctx.font = `600 ${subSize}px ${MONO_FONT}`;
+    ctx.fillStyle = `rgba(${primaryRgb}, 0.9)`;
+    ctx.fillText(`T+${cycleTime.toFixed(1)}S`, 0, 2);
+
+    if (Number.isFinite(ambientTemp)) {
+      ctx.font = `500 ${Math.max(7, subSize - 1)}px ${MONO_FONT}`;
+      ctx.fillStyle = 'rgba(122, 200, 238, 0.78)';
+      ctx.fillText(`AMB ${Math.round(ambientTemp)}°K`, 0, 14);
+    }
   }
 
   _drawPolarSnapReticle(ctx, metrics, ring, snap, secondaryRgb) {
@@ -1068,5 +1085,200 @@ export class CyclotronRenderer {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = highlighted ? 'rgba(230, 239, 246, 0.95)' : 'rgba(154, 182, 204, 0.72)';
     ctx.fillText(`${pct}%`, lx, ly);
+  }
+
+  _drawAirflowTransfers(ctx, metrics, transfers, stateElapsed, reducedMotion) {
+    const { outerRadius } = metrics;
+
+    for (const transfer of transfers) {
+      const strength = transfer.flowStrength;
+      if (strength < 0.01) continue;
+
+      const x1 = transfer.fromNorm.x * outerRadius;
+      const y1 = transfer.fromNorm.y * outerRadius;
+      const x2 = transfer.toNorm.x * outerRadius;
+      const y2 = transfer.toNorm.y * outerRadius;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const angle = Math.atan2(dy, dx);
+      const len = Math.hypot(dx, dy);
+      if (len < 2) continue;
+
+      const beamRgb = transfer.isPrimaryLink ? '57, 208, 255' : '255, 194, 92';
+      const coreRgb = transfer.isPrimaryLink ? '255, 212, 132' : '255, 224, 146';
+
+      // Soft outer pressurized plume
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = `rgba(${beamRgb}, ${(0.14 + strength * 0.28).toFixed(3)})`;
+      ctx.lineWidth = 4 + strength * 10;
+      ctx.stroke();
+
+      // Inner bright thermal stream
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = `rgba(${coreRgb}, ${(0.22 + strength * 0.56).toFixed(3)})`;
+      ctx.lineWidth = 1.4 + strength * 3;
+      ctx.stroke();
+
+      // Animated pressure pulse chevrons flowing from nozzle -> hearth
+      if (!reducedMotion) {
+        const speed = 0.8 + strength * 2.2;
+        const chevronCount = Math.max(2, Math.round(len / 34));
+        ctx.translate(x1, y1);
+        ctx.rotate(angle);
+        ctx.strokeStyle = `rgba(255, 245, 214, ${(0.35 + strength * 0.55).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < chevronCount; i += 1) {
+          const u = ((i / chevronCount) + stateElapsed * speed) % 1;
+          const px = u * len;
+          const sz = 3 + strength * 3.5;
+          ctx.beginPath();
+          ctx.moveTo(px - sz, -sz * 0.8);
+          ctx.lineTo(px + sz * 0.5, 0);
+          ctx.lineTo(px - sz, sz * 0.8);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  _drawHearths(ctx, metrics, hearths, state, pulse) {
+    const { outerRadius } = metrics;
+    const isPlaying = state === 'PLAYING';
+    const arcStart = 135 * DEG_TO_RAD;
+    const arcSweep = 270 * DEG_TO_RAD;
+
+    for (const hearth of hearths) {
+      const rMid = hearth.radiusNorm * outerRadius;
+      const hx = Math.cos(hearth.angleRad) * rMid;
+      const hy = Math.sin(hearth.angleRad) * rMid;
+      const coreR = Math.max(14, hearth.laneWidthNorm * outerRadius * 0.48);
+      const gaugeR = coreR + 5.5;
+      const tempRatio = hearth.getTempRatio();
+      const safe = hearth.getSafeRangeRatios();
+      const thermalState = hearth.getThermalState();
+
+      let stateRgb = '46, 230, 155';
+      let coreRgb = '255, 190, 79';
+      if (thermalState === 'COLD') {
+        stateRgb = '92, 184, 255';
+        coreRgb = '64, 148, 224';
+      } else if (thermalState === 'FLAMEOUT') {
+        stateRgb = '110, 128, 146';
+        coreRgb = '42, 56, 70';
+      } else if (thermalState === 'HOT') {
+        stateRgb = '255, 120, 62';
+        coreRgb = '255, 92, 54';
+      } else if (thermalState === 'MELTDOWN') {
+        stateRgb = '255, 62, 82';
+        coreRgb = '255, 58, 72';
+      }
+
+      const isAlert = thermalState === 'HOT' || thermalState === 'MELTDOWN' || thermalState === 'COLD';
+
+      ctx.save();
+      ctx.translate(hx, hy);
+
+      // Subtle hover / active-intake halo
+      if ((isPlaying && hearth.isHovered) || hearth.incomingFlowRate > 0.05) {
+        const haloR = gaugeR + 6 + (hearth.incomingFlowRate > 0.05 ? pulse * 2.5 : 0);
+        ctx.beginPath();
+        ctx.arc(0, 0, haloR, 0, TWO_PI);
+        ctx.strokeStyle = isPlaying && hearth.isHovered
+          ? 'rgba(57, 208, 255, 0.85)'
+          : `rgba(${coreRgb}, ${(0.22 + hearth.incomingFlowRate * 0.42).toFixed(3)})`;
+        ctx.lineWidth = isPlaying && hearth.isHovered ? 1.8 : 2;
+        ctx.stroke();
+      }
+
+      // Machined collar base
+      ctx.beginPath();
+      ctx.arc(0, 0, gaugeR + 2.5, 0, TWO_PI);
+      ctx.fillStyle = '#090f15';
+      ctx.fill();
+      ctx.strokeStyle = isAlert ? `rgba(${stateRgb}, ${(0.55 + pulse * 0.35).toFixed(3)})` : 'rgba(72, 98, 122, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Temperature gauge background track (270° arc)
+      ctx.beginPath();
+      ctx.arc(0, 0, gaugeR, arcStart, arcStart + arcSweep);
+      ctx.strokeStyle = 'rgba(26, 38, 50, 0.95)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Emerald safe target band directly on the arc track
+      ctx.beginPath();
+      ctx.arc(
+        0,
+        0,
+        gaugeR,
+        arcStart + arcSweep * safe.min,
+        arcStart + arcSweep * safe.max,
+      );
+      ctx.strokeStyle = 'rgba(46, 230, 155, 0.42)';
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+
+      // Active temperature sweep fill
+      if (tempRatio > 0.005) {
+        ctx.beginPath();
+        ctx.arc(0, 0, gaugeR, arcStart, arcStart + arcSweep * tempRatio);
+        ctx.strokeStyle = `rgba(${stateRgb}, 0.95)`;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      }
+
+      // Needle tick marking exact temperature point on the arc
+      const needleAngle = arcStart + arcSweep * tempRatio;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(needleAngle) * (gaugeR - 4.5), Math.sin(needleAngle) * (gaugeR - 4.5));
+      ctx.lineTo(Math.cos(needleAngle) * (gaugeR + 4.5), Math.sin(needleAngle) * (gaugeR + 4.5));
+      ctx.strokeStyle = '#f2f7fb';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Incandescent recessed isotope core
+      const glowAlpha = 0.18 + tempRatio * 0.56;
+      const coreGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, coreR);
+      coreGrad.addColorStop(0, `rgba(${coreRgb}, ${Math.min(0.92, glowAlpha + 0.22).toFixed(3)})`);
+      coreGrad.addColorStop(0.68, `rgba(${stateRgb}, ${(glowAlpha * 0.65).toFixed(3)})`);
+      coreGrad.addColorStop(1, 'rgba(8, 13, 19, 0.94)');
+      ctx.beginPath();
+      ctx.arc(0, 0, coreR, 0, TWO_PI);
+      ctx.fillStyle = coreGrad;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${stateRgb}, 0.72)`;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Upright temperature readout & trend chevron
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const numSize = Math.max(8, Math.min(10.5, Math.round(coreR * 0.56)));
+      ctx.font = `700 ${numSize}px ${MONO_FONT}`;
+      ctx.fillStyle = '#f4f9fc';
+      ctx.fillText(`${Math.round(hearth.temp)}°`, 0, -2.5);
+
+      const trend = hearth.heatRateNet;
+      const arrow = trend > 4 ? '▲' : trend < -4 ? '▼' : '•';
+      const arrowColor = trend > 4 ? '#ffcb70' : trend < -4 ? '#7ad7ff' : 'rgba(200, 224, 240, 0.65)';
+      ctx.font = `700 ${Math.max(6.5, numSize - 2.5)}px ${MONO_FONT}`;
+      ctx.fillStyle = arrowColor;
+      ctx.fillText(arrow, 0, numSize * 0.72);
+
+      // Compact ID badge nestled in the bottom opening of the 270° gauge
+      ctx.font = `700 8.5px ${MONO_FONT}`;
+      ctx.fillStyle = `rgba(${stateRgb}, 0.92)`;
+      ctx.fillText(hearth.id, 0, gaugeR + 1.5);
+
+      ctx.restore();
+    }
   }
 }

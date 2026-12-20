@@ -9,7 +9,12 @@
  *   where 0° points North (-Y / 12 o'clock) and increases clockwise.
  */
 
-import { applyHalfLifeDecay, clamp } from './physics.js';
+import {
+  THERMAL_CONSTANTS,
+  applyHalfLifeDecay,
+  clamp,
+  integrateTemperature,
+} from './physics.js';
 
 export const TWO_PI = Math.PI * 2;
 export const DEG_TO_RAD = Math.PI / 180;
@@ -674,6 +679,211 @@ export class Bellows {
 }
 
 /**
+ * Volatile isotope hearth mounted on an inner cyclotron ring lane.
+ *
+ * Receives pressurized thermal airflow from aligned bellows nozzles and
+ * exchanges heat with the ambient chamber temperature according to its
+ * thermal inertia (mass) and Newton cooling coefficient.
+ */
+export class Hearth {
+  /**
+   * @param {object} config
+   * @param {string} config.id Unique hearth identifier (e.g. 'H1').
+   * @param {object} ring Validated ring geometry from `createRingGeometry`.
+   * @param {number} [config.laneIndex=0] Ring lane index (defaults to L0:HEARTH).
+   * @param {number} config.bearingDeg Mount bearing in degrees [0, 360).
+   * @param {string[]} [config.linkedBellowsIds=[]] Primary linked conduit bellows IDs.
+   * @param {number} [config.initialTemp=580] Starting temperature (°K).
+   * @param {number} [config.minTemp=0] Flameout floor (°K).
+   * @param {number} [config.maxTemp=1000] Critical overload ceiling (°K).
+   * @param {number} [config.safeMin=480] Lower safe target band (°K).
+   * @param {number} [config.safeMax=720] Upper safe target band (°K).
+   * @param {number} [config.thermalMass=1.15] Thermal inertia C (> 0).
+   * @param {number} [config.coolingCoeff=0.22] Newton cooling coefficient k_cool (1/s).
+   * @param {number} [config.absorbCoeff=1.0] Heat absorption multiplier.
+   */
+  constructor(config, ring) {
+    const laneIdx = clamp(config.laneIndex ?? 0, 0, ring.lanes.length - 1);
+    const lane = ring.lanes[laneIdx];
+
+    this.id = config.id;
+    this.laneIndex = lane.index;
+    this.laneId = lane.id;
+    this.laneCode = lane.code;
+    this.laneWidthNorm = lane.widthNorm;
+    this.radiusNorm = lane.radiusNorm;
+    this.bearingDeg = normalizeDegrees(config.bearingDeg ?? 0);
+    this.angleRad = bearingDegToRad(this.bearingDeg);
+    this.linkedBellowsIds = Array.isArray(config.linkedBellowsIds)
+      ? [...config.linkedBellowsIds]
+      : [];
+
+    // Thermal limits & target band
+    this.minTemp = config.minTemp ?? THERMAL_CONSTANTS.MIN_TEMP;
+    this.maxTemp = Math.max(this.minTemp + 1, config.maxTemp ?? THERMAL_CONSTANTS.MAX_TEMP);
+    this.safeMin = clamp(config.safeMin ?? THERMAL_CONSTANTS.SAFE_MIN_DEFAULT, this.minTemp, this.maxTemp);
+    this.safeMax = clamp(config.safeMax ?? THERMAL_CONSTANTS.SAFE_MAX_DEFAULT, this.safeMin, this.maxTemp);
+    this.temp = clamp(config.initialTemp ?? THERMAL_CONSTANTS.INITIAL_TEMP_DEFAULT, this.minTemp, this.maxTemp);
+
+    // Thermal inertia & exchange parameters
+    this.thermalMass = Math.max(0.1, config.thermalMass ?? THERMAL_CONSTANTS.DEFAULT_THERMAL_MASS);
+    this.coolingCoeff = Math.max(0, config.coolingCoeff ?? THERMAL_CONSTANTS.DEFAULT_COOLING_COEFF);
+    this.absorbCoeff = Math.max(0.1, config.absorbCoeff ?? 1.0);
+
+    // Per-step thermodynamic accumulators
+    this.incomingHeatRate = 0;
+    this.incomingFlowRate = 0;
+    this.heatRateNet = 0;
+    this.activeSources = [];
+    this.isHovered = false;
+  }
+
+  /**
+   * Clear per-step heat transfer accumulators before routing bellows airflow.
+   */
+  beginThermalStep() {
+    this.incomingHeatRate = 0;
+    this.incomingFlowRate = 0;
+    this.activeSources.length = 0;
+  }
+
+  /**
+   * Accumulate heat transfer from one aligned bellows nozzle.
+   * @param {number} heatRate Heat flux Q (°K / s).
+   * @param {number} flowStrength Normalized visual stream strength [0, 1].
+   * @param {string} sourceId Bellows ID.
+   */
+  addHeatInput(heatRate, flowStrength, sourceId) {
+    if (!Number.isFinite(heatRate) || heatRate <= 0) return;
+    this.incomingHeatRate += heatRate;
+    this.incomingFlowRate = Math.min(1, this.incomingFlowRate + Math.max(0, flowStrength));
+    if (sourceId && !this.activeSources.includes(sourceId)) {
+      this.activeSources.push(sourceId);
+    }
+  }
+
+  /**
+   * Integrate hearth temperature for one fixed timestep.
+   * @param {number} dt Fixed timestep in seconds.
+   * @param {number} ambientTemp Ambient chamber temperature (°K).
+   */
+  step(dt, ambientTemp) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    const prevTemp = this.temp;
+    this.temp = integrateTemperature(
+      prevTemp,
+      this.incomingHeatRate,
+      ambientTemp,
+      this.coolingCoeff,
+      this.thermalMass,
+      dt,
+      this.minTemp,
+      this.maxTemp,
+    );
+    this.heatRateNet = (this.temp - prevTemp) / dt;
+  }
+
+  /**
+   * Normalized current temperature [0, 1].
+   */
+  getTempRatio() {
+    return clamp((this.temp - this.minTemp) / (this.maxTemp - this.minTemp), 0, 1);
+  }
+
+  /**
+   * Normalized safe band bounds [0, 1].
+   */
+  getSafeRangeRatios() {
+    const span = this.maxTemp - this.minTemp;
+    return {
+      min: clamp((this.safeMin - this.minTemp) / span, 0, 1),
+      max: clamp((this.safeMax - this.minTemp) / span, 0, 1),
+    };
+  }
+
+  isInSafeZone() {
+    return this.temp >= this.safeMin && this.temp <= this.safeMax;
+  }
+
+  isUnderheated() {
+    return this.temp < this.safeMin;
+  }
+
+  isOverheated() {
+    return this.temp > this.safeMax;
+  }
+
+  isFlameout() {
+    return this.temp <= this.minTemp + 1e-4;
+  }
+
+  isMeltdown() {
+    return this.temp >= this.maxTemp - 1e-4;
+  }
+
+  /**
+   * Categorical status string for telemetry & rendering.
+   * @returns {'FLAMEOUT' | 'COLD' | 'SAFE' | 'HOT' | 'MELTDOWN'}
+   */
+  getThermalState() {
+    if (this.isFlameout()) return 'FLAMEOUT';
+    if (this.isMeltdown()) return 'MELTDOWN';
+    if (this.temp < this.safeMin) return 'COLD';
+    if (this.temp > this.safeMax) return 'HOT';
+    return 'SAFE';
+  }
+
+  /**
+   * Logical Canvas position on the cyclotron ring lane.
+   * @param {object} metrics
+   */
+  getWorldPosition(metrics) {
+    return polarToCartesian(metrics, this.radiusNorm, this.angleRad);
+  }
+
+  /**
+   * Visual & hit-test radius in logical CSS pixels.
+   * @param {object} metrics
+   * @returns {number}
+   */
+  getHitRadiusPx(metrics) {
+    return Math.max(16, this.laneWidthNorm * metrics.outerRadius * 0.56);
+  }
+
+  /**
+   * Test whether logical Canvas coordinates hit this hearth.
+   * @param {object} metrics
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [extraMarginPx=6]
+   * @returns {boolean}
+   */
+  hitTest(metrics, x, y, extraMarginPx = 6) {
+    const pos = this.getWorldPosition(metrics);
+    return Math.hypot(x - pos.x, y - pos.y) <= this.getHitRadiusPx(metrics) + extraMarginPx;
+  }
+
+  /**
+   * Compact telemetry snapshot.
+   */
+  getSnapshot() {
+    return {
+      id: this.id,
+      bearingDeg: this.bearingDeg,
+      temp: this.temp,
+      tempRatio: this.getTempRatio(),
+      safeMin: this.safeMin,
+      safeMax: this.safeMax,
+      thermalMass: this.thermalMass,
+      incomingHeatRate: this.incomingHeatRate,
+      heatRateNet: this.heatRateNet,
+      activeSources: [...this.activeSources],
+      state: this.getThermalState(),
+    };
+  }
+}
+
+/**
  * Create a clean initial world state container for a level.
  * @param {object | null} levelConfig
  */
@@ -683,14 +893,17 @@ export function createEmptyWorldState(levelConfig = null) {
   if (bellows.length > 0) {
     bellows[0].isSelected = true;
   }
+  const hearths = (levelConfig?.hearths || []).map((cfg) => new Hearth(cfg, ring));
 
   return {
     level: levelConfig,
     ring,
     cycleTime: 0,
+    ambientTemp: levelConfig?.ambientTemp ?? THERMAL_CONSTANTS.BASE_AMBIENT_TEMP,
     bellows,
     nozzles: [],
-    hearths: [],
+    hearths,
+    transfers: [],
     particles: [],
   };
 }

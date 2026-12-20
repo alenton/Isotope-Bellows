@@ -31,11 +31,59 @@ const SECTOR_01_BELLOWS = Object.freeze([
   Object.freeze({ id: 'B4', keyIndex: 4, laneIndex: 2, bearingDeg: 270, halfLifeSec: 1.8, nozzleOffsetDeg: 0 }),
 ]);
 
+const SECTOR_01_HEARTHS = Object.freeze([
+  Object.freeze({
+    id: 'H1',
+    laneIndex: 0,
+    bearingDeg: 0,
+    linkedBellowsIds: Object.freeze(['B1']),
+    initialTemp: 585,
+    safeMin: 480,
+    safeMax: 720,
+    thermalMass: 1.15,
+    coolingCoeff: 0.22,
+  }),
+  Object.freeze({
+    id: 'H2',
+    laneIndex: 0,
+    bearingDeg: 90,
+    linkedBellowsIds: Object.freeze(['B2']),
+    initialTemp: 560,
+    safeMin: 460,
+    safeMax: 700,
+    thermalMass: 1.0,
+    coolingCoeff: 0.22,
+  }),
+  Object.freeze({
+    id: 'H3',
+    laneIndex: 0,
+    bearingDeg: 180,
+    linkedBellowsIds: Object.freeze(['B3']),
+    initialTemp: 615,
+    safeMin: 500,
+    safeMax: 740,
+    thermalMass: 1.28,
+    coolingCoeff: 0.22,
+  }),
+  Object.freeze({
+    id: 'H4',
+    laneIndex: 0,
+    bearingDeg: 270,
+    linkedBellowsIds: Object.freeze(['B4']),
+    initialTemp: 575,
+    safeMin: 470,
+    safeMax: 710,
+    thermalMass: 0.96,
+    coolingCoeff: 0.22,
+  }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
     code: '01',
     name: 'Calibration Ring',
+    ambientTemp: 180,
     ring: Object.freeze({
       coreRadiusNorm: DEFAULT_CORE_RADIUS_NORM,
       sectorCount: DEFAULT_SECTOR_COUNT,
@@ -44,6 +92,7 @@ export const LEVEL_MANIFEST = Object.freeze([
       conduits: SECTOR_01_CONDUITS,
     }),
     bellows: SECTOR_01_BELLOWS,
+    hearths: SECTOR_01_HEARTHS,
   }),
 ]);
 
