@@ -178,6 +178,11 @@ export class CyclotronRenderer {
       this._drawStandbyCore(ctx, metrics.coreRadiusPx * 0.66, palette.primary, pulse);
     }
 
+    // Half-life bellows assemblies mounted on L2:BELLOWS
+    if (Array.isArray(world.bellows) && world.bellows.length > 0) {
+      this._drawBellowsAssemblies(ctx, metrics, world.bellows, state);
+    }
+
     ctx.restore();
 
     // 4. Interactive polar snap reticle during active play
@@ -745,5 +750,323 @@ export class CyclotronRenderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(tag, pillX + 6, pillY + pillH * 0.5 + 0.5);
+  }
+
+  _drawBellowsAssemblies(ctx, metrics, bellowsList, state) {
+    const { outerRadius } = metrics;
+    const isPlaying = state === 'PLAYING';
+
+    for (const bellows of bellowsList) {
+      const pressureRatio = bellows.getPressureRatio();
+      const volumeRatio = bellows.getVolumeRatio();
+      const compressing = bellows.isCompressing();
+      const highlighted = isPlaying && (bellows.isHovered || bellows.isDraggingNozzle || bellows.isSelected);
+
+      // 1. Curved outer casing pressure & bladder-volume gauges (with 50% half-life tick)
+      this._drawBellowsOuterGauges(ctx, outerRadius, bellows, pressureRatio, volumeRatio, highlighted);
+
+      // 2. Bellows mechanical body centered on L2:BELLOWS, oriented inward (+X -> core)
+      const rMid = bellows.radiusNorm * outerRadius;
+      const laneW = bellows.laneWidthNorm * outerRadius;
+      const bx = Math.cos(bellows.angleRad) * rMid;
+      const by = Math.sin(bellows.angleRad) * rMid;
+      const halfSpan = Math.max(13, outerRadius * 0.082);
+      const frontX = laneW * 0.25;
+      const fullDepth = laneW * 0.78;
+      const depth = fullDepth * (1 - bellows.compression * 0.54);
+      const capX = frontX - depth;
+
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(bellows.inwardAngleRad);
+
+      // Selection / hover containment brackets
+      if (highlighted) {
+        const bracketColor = bellows.isDraggingNozzle
+          ? 'rgba(255, 170, 43, 0.95)'
+          : bellows.isHovered
+            ? 'rgba(57, 208, 255, 0.85)'
+            : 'rgba(255, 170, 43, 0.52)';
+        const pad = 4;
+        const left = frontX - fullDepth - pad;
+        const right = frontX + laneW * 0.3 + pad;
+        const top = -halfSpan - pad;
+        const bot = halfSpan + pad;
+        const corner = 6;
+
+        ctx.strokeStyle = bracketColor;
+        ctx.lineWidth = bellows.isHovered || bellows.isDraggingNozzle ? 1.8 : 1.2;
+        ctx.beginPath();
+        // Top-left
+        ctx.moveTo(left, top + corner);
+        ctx.lineTo(left, top);
+        ctx.lineTo(left + corner, top);
+        // Bottom-left
+        ctx.moveTo(left, bot - corner);
+        ctx.lineTo(left, bot);
+        ctx.lineTo(left + corner, bot);
+        // Top-right
+        ctx.moveTo(right - corner, top);
+        ctx.lineTo(right, top);
+        ctx.lineTo(right, top + corner);
+        // Bottom-right
+        ctx.moveTo(right - corner, bot);
+        ctx.lineTo(right, bot);
+        ctx.lineTo(right, bot - corner);
+        ctx.stroke();
+      }
+
+      // Stationary inward valve bulkhead collar
+      ctx.fillStyle = '#182430';
+      ctx.strokeStyle = 'rgba(130, 168, 198, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(frontX, -halfSpan * 0.86, 5, halfSpan * 1.72);
+      ctx.strokeRect(frontX, -halfSpan * 0.86, 5, halfSpan * 1.72);
+
+      // Accordion pleated air bladder (interior tint shows stored volume ratio)
+      const pleats = 4;
+      const segW = depth / pleats;
+      const innerHalf = halfSpan * 0.72;
+      const outerHalf = halfSpan * 0.94;
+
+      ctx.beginPath();
+      ctx.moveTo(frontX, -innerHalf);
+      for (let i = 0; i < pleats; i += 1) {
+        const xMid = frontX - (i + 0.5) * segW;
+        const xEnd = frontX - (i + 1) * segW;
+        ctx.lineTo(xMid, -outerHalf);
+        ctx.lineTo(xEnd, -innerHalf);
+      }
+      ctx.lineTo(capX, innerHalf);
+      for (let i = pleats - 1; i >= 0; i -= 1) {
+        const xMid = frontX - (i + 0.5) * segW;
+        const xStart = frontX - i * segW;
+        ctx.lineTo(xMid, outerHalf);
+        ctx.lineTo(xStart, innerHalf);
+      }
+      ctx.closePath();
+
+      const fillAlpha = 0.14 + volumeRatio * 0.34;
+      ctx.fillStyle = compressing
+        ? `rgba(255, 170, 43, ${(0.22 + bellows.strokePulse * 0.35).toFixed(3)})`
+        : `rgba(57, 208, 255, ${fillAlpha.toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = compressing
+        ? 'rgba(255, 196, 96, 0.9)'
+        : 'rgba(128, 172, 204, 0.72)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Internal pleat ribs
+      ctx.strokeStyle = 'rgba(20, 34, 46, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 1; i < pleats; i += 1) {
+        const xRib = frontX - i * segW;
+        ctx.moveTo(xRib, -innerHalf + 1);
+        ctx.lineTo(xRib, innerHalf - 1);
+      }
+      ctx.stroke();
+
+      // Movable outer compression striker cap
+      const capW = Math.max(6, laneW * 0.16);
+      ctx.fillStyle = compressing ? '#3a2710' : '#1b2936';
+      ctx.strokeStyle = compressing
+        ? 'rgba(255, 170, 43, 0.98)'
+        : pressureRatio > 0.75
+          ? 'rgba(255, 108, 72, 0.9)'
+          : 'rgba(154, 194, 224, 0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(capX - capW, -halfSpan * 0.95, capW, halfSpan * 1.9);
+      ctx.strokeRect(capX - capW, -halfSpan * 0.95, capW, halfSpan * 1.9);
+
+      // Upright key index badge painted on striker cap
+      if (bellows.keyIndex !== null) {
+        ctx.save();
+        ctx.translate(capX - capW * 0.5, 0);
+        ctx.rotate(-bellows.inwardAngleRad);
+        const badgeR = Math.max(7, capW * 0.72);
+        ctx.beginPath();
+        ctx.arc(0, 0, badgeR, 0, TWO_PI);
+        ctx.fillStyle = compressing ? '#ffaa2b' : '#0b1219';
+        ctx.fill();
+        ctx.strokeStyle = compressing
+          ? '#fff2cf'
+          : highlighted
+            ? '#39d0ff'
+            : 'rgba(142, 174, 200, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.font = `700 ${Math.max(8, Math.round(badgeR * 1.15))}px ${MONO_FONT}`;
+        ctx.fillStyle = compressing ? '#0b0e12' : '#e6eff6';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(bellows.keyIndex), 0, 0.5);
+        ctx.restore();
+      }
+
+      // Gimbaled alignment nozzle (rotates around pivot on inward bulkhead)
+      const nozzlePivotX = frontX + 4;
+      const nozzleLen = Math.max(12, laneW * 0.44);
+      const offsetRad = bellows.nozzleOffsetDeg * DEG_TO_RAD;
+
+      // Subtle protractor arc shown while dragging nozzle angle
+      if (bellows.isDraggingNozzle) {
+        const maxRad = bellows.maxNozzleOffsetDeg * DEG_TO_RAD;
+        const arcR = nozzleLen + 14;
+        ctx.beginPath();
+        ctx.arc(nozzlePivotX, 0, arcR, -maxRad, maxRad);
+        ctx.strokeStyle = 'rgba(255, 170, 43, 0.48)';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([3, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      ctx.save();
+      ctx.translate(nozzlePivotX, 0);
+      ctx.rotate(offsetRad);
+
+      // Alignment laser sight line across L1/L0 (intensity follows pressure & focus)
+      const guideLen = outerRadius * (bellows.isDraggingNozzle ? 0.5 : 0.34);
+      const guideAlpha = bellows.isDraggingNozzle
+        ? 0.8
+        : highlighted
+          ? 0.38
+          : 0.14 + pressureRatio * 0.28;
+      ctx.beginPath();
+      ctx.moveTo(nozzleLen, 0);
+      ctx.lineTo(guideLen, 0);
+      ctx.strokeStyle = bellows.isDraggingNozzle
+        ? `rgba(255, 170, 43, ${guideAlpha.toFixed(3)})`
+        : `rgba(57, 208, 255, ${guideAlpha.toFixed(3)})`;
+      ctx.lineWidth = bellows.isDraggingNozzle ? 1.6 : 1;
+      ctx.setLineDash([4, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Nozzle exhaust glow flare (purely nozzle feedback; airflow trails come in Phase 4)
+      const flareStrength = Math.max(bellows.strokePulse, pressureRatio * 0.65);
+      if (flareStrength > 0.04) {
+        const flareR = 4 + flareStrength * 9;
+        const grad = ctx.createRadialGradient(nozzleLen + 2, 0, 1, nozzleLen + 2, 0, flareR);
+        grad.addColorStop(0, `rgba(255, 224, 150, ${(flareStrength * 0.85).toFixed(3)})`);
+        grad.addColorStop(0.5, `rgba(57, 208, 255, ${(flareStrength * 0.45).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(57, 208, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(nozzleLen + 2, 0, flareR, 0, TWO_PI);
+        ctx.fill();
+      }
+
+      // Tapered steel nozzle barrel
+      ctx.beginPath();
+      ctx.moveTo(0, -halfSpan * 0.34);
+      ctx.lineTo(nozzleLen, -halfSpan * 0.18);
+      ctx.lineTo(nozzleLen, halfSpan * 0.18);
+      ctx.lineTo(0, halfSpan * 0.34);
+      ctx.closePath();
+      ctx.fillStyle = '#20303f';
+      ctx.fill();
+      ctx.strokeStyle = pressureRatio > 0.15 ? 'rgba(255, 194, 96, 0.85)' : 'rgba(130, 168, 198, 0.8)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Pivot bolt
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, TWO_PI);
+      ctx.fillStyle = '#39d0ff';
+      ctx.fill();
+
+      ctx.restore();
+      ctx.restore();
+
+      // Upright nozzle angle badge while actively dragging gimbal
+      if (bellows.isDraggingNozzle) {
+        const sign = bellows.nozzleOffsetDeg >= 0.5 ? '+' : '';
+        const degText = `${sign}${Math.round(bellows.nozzleOffsetDeg)}°`;
+        const tagPt = polarToCartesian(metrics, bellows.radiusNorm - 0.16, bellows.angleRad);
+        const tx = tagPt.x - metrics.cx;
+        const ty = tagPt.y - metrics.cy;
+
+        ctx.font = `700 10px ${MONO_FONT}`;
+        const tw = ctx.measureText(degText).width + 10;
+        ctx.fillStyle = 'rgba(7, 11, 16, 0.92)';
+        ctx.fillRect(tx - tw * 0.5, ty - 9, tw, 18);
+        ctx.strokeStyle = 'rgba(255, 170, 43, 0.8)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tx - tw * 0.5, ty - 9, tw, 18);
+        ctx.fillStyle = '#ffcb70';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(degText, tx, ty + 0.5);
+      }
+    }
+  }
+
+  _drawBellowsOuterGauges(ctx, outerRadius, bellows, pressureRatio, volumeRatio, highlighted) {
+    const halfSpanRad = 14 * DEG_TO_RAD;
+    const startRad = bellows.angleRad - halfSpanRad;
+    const endRad = bellows.angleRad + halfSpanRad;
+    const spanRad = halfSpanRad * 2;
+
+    // 1. Half-life pressure gauge arc (with 50% t½ reference tick)
+    const pRadius = outerRadius * 1.095;
+    ctx.beginPath();
+    ctx.arc(0, 0, pRadius, startRad, endRad);
+    ctx.strokeStyle = 'rgba(24, 36, 48, 0.95)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    if (pressureRatio > 0.005) {
+      const pColor = pressureRatio > 0.82
+        ? 'rgba(255, 71, 87, 0.95)'
+        : pressureRatio > 0.45
+          ? 'rgba(255, 170, 43, 0.95)'
+          : 'rgba(255, 198, 102, 0.78)';
+      ctx.beginPath();
+      ctx.arc(0, 0, pRadius, startRad, startRad + spanRad * pressureRatio);
+      ctx.strokeStyle = pColor;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+    }
+
+    // 50% half-life marker tick bisecting the gauge
+    const midAngle = bellows.angleRad;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(midAngle) * (pRadius - 4.5), Math.sin(midAngle) * (pRadius - 4.5));
+    ctx.lineTo(Math.cos(midAngle) * (pRadius + 4.5), Math.sin(midAngle) * (pRadius + 4.5));
+    ctx.strokeStyle = 'rgba(230, 239, 246, 0.75)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 2. Thin bladder air volume refill arc beneath pressure arc
+    const vRadius = outerRadius * 1.064;
+    ctx.beginPath();
+    ctx.arc(0, 0, vRadius, startRad, endRad);
+    ctx.strokeStyle = 'rgba(18, 28, 38, 0.9)';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    if (volumeRatio > 0.005) {
+      ctx.beginPath();
+      ctx.arc(0, 0, vRadius, startRad, startRad + spanRad * volumeRatio);
+      ctx.strokeStyle = highlighted ? 'rgba(57, 208, 255, 0.95)' : 'rgba(57, 208, 255, 0.68)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
+
+    // Compact upright pressure readout tucked just off the gauge centerline
+    const pct = Math.round(pressureRatio * 100);
+    const labelAngle = bellows.angleRad + 19 * DEG_TO_RAD;
+    const labelR = outerRadius * 1.132;
+    const lx = Math.cos(labelAngle) * labelR;
+    const ly = Math.sin(labelAngle) * labelR;
+    ctx.font = `700 8.5px ${MONO_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = highlighted ? 'rgba(230, 239, 246, 0.95)' : 'rgba(154, 182, 204, 0.72)';
+    ctx.fillText(`${pct}%`, lx, ly);
   }
 }

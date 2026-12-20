@@ -9,6 +9,8 @@
  *   where 0° points North (-Y / 12 o'clock) and increases clockwise.
  */
 
+import { applyHalfLifeDecay, clamp } from './physics.js';
+
 export const TWO_PI = Math.PI * 2;
 export const DEG_TO_RAD = Math.PI / 180;
 export const RAD_TO_DEG = 180 / Math.PI;
@@ -112,8 +114,8 @@ export function computeRingMetrics(width, height, coreRadiusNorm = DEFAULT_CORE_
   const cx = width * 0.5;
   const cy = height * 0.5;
   const minDim = Math.min(width, height);
-  // Reserve headroom around the ring for outer flange casing and bearing labels
-  const outerRadius = Math.max(96, minDim * 0.405);
+  // Reserve headroom around the ring for outer casing, bellows pressure arcs, and bearing labels
+  const outerRadius = Math.max(92, minDim * 0.39);
   return {
     width,
     height,
@@ -121,7 +123,7 @@ export function computeRingMetrics(width, height, coreRadiusNorm = DEFAULT_CORE_
     cy,
     outerRadius,
     casingRadius: outerRadius * 1.045,
-    labelRadius: outerRadius * 1.13,
+    labelRadius: outerRadius * 1.17,
     coreRadiusNorm,
     coreRadiusPx: outerRadius * coreRadiusNorm,
   };
@@ -357,15 +359,336 @@ export function getArcLengthPx(metrics, radiusNorm, fromRad, toRad) {
 }
 
 /**
+ * Half-life bellows rig mounted on a concentric cyclotron ring lane.
+ *
+ * Compressing the air bladder expels stored volume into pressure spikes;
+ * passive holding at full compression stops expelling air while pressure
+ * decays exponentially according to P(t) = P_0 * (0.5)^(t / t_{1/2}).
+ */
+export class Bellows {
+  /**
+   * @param {object} config
+   * @param {string} config.id Unique rig identifier (e.g. 'B1').
+   * @param {number} [config.keyIndex] Keyboard binding slot (1–6).
+   * @param {object} ring Validated ring geometry from `createRingGeometry`.
+   * @param {number} [config.laneIndex=2] Ring lane index (defaults to outer L2:BELLOWS).
+   * @param {number} config.bearingDeg Mount bearing in degrees [0, 360).
+   * @param {number} [config.maxVolume=1] Normalized air bladder capacity.
+   * @param {number} [config.maxPressure=100] Maximum internal chamber pressure.
+   * @param {number} [config.halfLifeSec=2.2] Pressure half-life t_{1/2} in seconds.
+   * @param {number} [config.intakeRate=0.62] Refill rate (volume/sec) when releasing.
+   * @param {number} [config.compressionSpeed=4.8] Piston compression stroke speed (1/sec).
+   * @param {number} [config.releaseSpeed=3.4] Piston spring-return speed (1/sec).
+   * @param {number} [config.pressurePerVolume=62] Pressure impulse added per unit expelled volume.
+   * @param {number} [config.nozzleOffsetDeg=0] Initial gimbal offset relative to inward radial.
+   * @param {number} [config.maxNozzleOffsetDeg=45] Maximum +/- nozzle swivel in degrees.
+   * @param {number} [config.nozzleSlewDegPerSec=260] Nozzle rotation smoothing rate.
+   * @param {number} [config.expulsionRatio=0.88] Fraction of bladder capacity expelled per full stroke.
+   */
+  constructor(config, ring) {
+    const laneIdx = clamp(config.laneIndex ?? ring.lanes.length - 1, 0, ring.lanes.length - 1);
+    const lane = ring.lanes[laneIdx];
+
+    this.id = config.id;
+    this.keyIndex = config.keyIndex ?? null;
+    this.laneIndex = lane.index;
+    this.laneId = lane.id;
+    this.laneCode = lane.code;
+    this.laneWidthNorm = lane.widthNorm;
+    this.radiusNorm = lane.radiusNorm;
+    this.bearingDeg = normalizeDegrees(config.bearingDeg ?? 0);
+    this.angleRad = bearingDegToRad(this.bearingDeg);
+    this.inwardAngleRad = normalizeAngle(this.angleRad + Math.PI);
+
+    // Bladder volume & mechanical stroke parameters
+    this.maxVolume = Math.max(0.1, config.maxVolume ?? 1.0);
+    this.volume = this.maxVolume;
+    this.compression = 0;
+    this.intakeRate = Math.max(0.05, config.intakeRate ?? 0.62);
+    this.compressionSpeed = Math.max(0.5, config.compressionSpeed ?? 4.8);
+    this.releaseSpeed = Math.max(0.5, config.releaseSpeed ?? 3.4);
+    this.expulsionRatio = clamp(config.expulsionRatio ?? 0.88, 0.1, 1.0);
+
+    // Half-life pressure parameters
+    this.maxPressure = Math.max(1, config.maxPressure ?? 100);
+    this.pressure = 0;
+    this.halfLifeSec = Math.max(0.25, config.halfLifeSec ?? 2.2);
+    this.pressurePerVolume = Math.max(1, config.pressurePerVolume ?? 62);
+    this.decayAgeSec = 0;
+    this.lastOutputFlow = 0;
+    this.strokePulse = 0;
+
+    // Input state
+    this.isPointerHeld = false;
+    this.heldKeys = new Set();
+    this.clickPulseTimer = 0;
+    this.isSelected = false;
+    this.isHovered = false;
+    this.isDraggingNozzle = false;
+
+    // Nozzle gimbal alignment (0° points straight toward core along radial conduit)
+    this.maxNozzleOffsetDeg = clamp(config.maxNozzleOffsetDeg ?? 45, 0, 75);
+    const initialOffset = clamp(config.nozzleOffsetDeg ?? 0, -this.maxNozzleOffsetDeg, this.maxNozzleOffsetDeg);
+    this.nozzleOffsetDeg = initialOffset;
+    this.nozzleTargetOffsetDeg = initialOffset;
+    this.nozzleSlewDegPerSec = Math.max(30, config.nozzleSlewDegPerSec ?? 260);
+    this.nozzleAngleRad = normalizeAngle(this.inwardAngleRad + initialOffset * DEG_TO_RAD);
+  }
+
+  /**
+   * True when actively driven by mouse hold, keyboard hold, or tap impulse.
+   * @returns {boolean}
+   */
+  isCompressing() {
+    return this.isPointerHeld || this.heldKeys.size > 0 || this.clickPulseTimer > 0;
+  }
+
+  /**
+   * Set pointer hold compression state.
+   * @param {boolean} active
+   */
+  setPointerHeld(active) {
+    this.isPointerHeld = Boolean(active);
+  }
+
+  /**
+   * Track a held keyboard binding identifier (e.g. 'Digit1', 'Space').
+   * @param {string} code
+   * @param {boolean} active
+   */
+  setKeyHeld(code, active) {
+    if (active) {
+      this.heldKeys.add(code);
+    } else {
+      this.heldKeys.delete(code);
+    }
+  }
+
+  /**
+   * Immediately release all active holds (e.g. on blur, visibility loss, or reset).
+   */
+  releaseAllInputs() {
+    this.isPointerHeld = false;
+    this.heldKeys.clear();
+    this.clickPulseTimer = 0;
+    this.isDraggingNozzle = false;
+  }
+
+  /**
+   * Queue a crisp compression stroke pulse for quick mouse clicks or key taps.
+   * @param {number} [durationSec=0.16]
+   */
+  triggerClickPulse(durationSec = 0.16) {
+    this.clickPulseTimer = Math.max(this.clickPulseTimer, Math.max(0, durationSec));
+  }
+
+  /**
+   * Set target nozzle gimbal offset in degrees relative to inward radial.
+   * @param {number} offsetDeg
+   */
+  setNozzleTargetOffsetDeg(offsetDeg) {
+    this.nozzleTargetOffsetDeg = clamp(
+      offsetDeg,
+      -this.maxNozzleOffsetDeg,
+      this.maxNozzleOffsetDeg,
+    );
+  }
+
+  /**
+   * Snap nozzle offset immediately (used by tests or scripted setups).
+   * @param {number} offsetDeg
+   */
+  setNozzleOffsetDeg(offsetDeg) {
+    const clamped = clamp(offsetDeg, -this.maxNozzleOffsetDeg, this.maxNozzleOffsetDeg);
+    this.nozzleOffsetDeg = clamped;
+    this.nozzleTargetOffsetDeg = clamped;
+    this.nozzleAngleRad = normalizeAngle(this.inwardAngleRad + clamped * DEG_TO_RAD);
+  }
+
+  /**
+   * Aim the gimbal nozzle toward a logical Canvas point `(x, y)`, clamped to
+   * the bellows' mechanical swivel limits around its inward radial axis.
+   * @param {object} metrics Output of `computeRingMetrics`.
+   * @param {number} x Logical CSS X coordinate.
+   * @param {number} y Logical CSS Y coordinate.
+   */
+  aimNozzleTowardPoint(metrics, x, y) {
+    const pos = this.getWorldPosition(metrics);
+    const dx = x - pos.x;
+    const dy = y - pos.y;
+    if (Math.hypot(dx, dy) < 1e-3) return;
+
+    const aimAngle = normalizeAngle(Math.atan2(dy, dx));
+    const signedOffsetDeg = angularDistance(this.inwardAngleRad, aimAngle) * RAD_TO_DEG;
+    // Ignore extreme back-side drags to avoid ±max flip-flopping behind the mount
+    if (Math.abs(signedOffsetDeg) > 125) return;
+    this.setNozzleTargetOffsetDeg(signedOffsetDeg);
+  }
+
+  /**
+   * Check whether the nozzle points within tolerance of a target world angle.
+   * @param {number} targetAngleRad
+   * @param {number} [toleranceDeg=8]
+   * @returns {boolean}
+   */
+  isNozzleAlignedWithAngle(targetAngleRad, toleranceDeg = 8) {
+    return Math.abs(angularDistance(this.nozzleAngleRad, targetAngleRad)) <= toleranceDeg * DEG_TO_RAD;
+  }
+
+  /**
+   * Advance compression mechanics, bladder intake refill, nozzle slew,
+   * and exact exponential half-life pressure decay.
+   * @param {number} dt Fixed delta time in seconds.
+   */
+  step(dt) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+
+    if (this.clickPulseTimer > 0) {
+      this.clickPulseTimer = Math.max(0, this.clickPulseTimer - dt);
+    }
+
+    const compressing = this.isCompressing();
+    let expelledVolume = 0;
+
+    if (compressing) {
+      const prevCompression = this.compression;
+      this.compression = Math.min(1, this.compression + this.compressionSpeed * dt);
+      const deltaStroke = this.compression - prevCompression;
+
+      // Only active piston travel expels air; holding at full compression stops output
+      if (deltaStroke > 0 && this.volume > 0) {
+        const requested = deltaStroke * this.maxVolume * this.expulsionRatio;
+        expelledVolume = Math.min(this.volume, requested);
+        this.volume = Math.max(0, this.volume - expelledVolume);
+
+        const pressureGain = expelledVolume * this.pressurePerVolume;
+        this.pressure = clamp(this.pressure + pressureGain, 0, this.maxPressure);
+        this.decayAgeSec = 0;
+        this.strokePulse = Math.min(1, this.strokePulse + deltaStroke * 2.4);
+      } else {
+        this.decayAgeSec += dt;
+      }
+    } else {
+      // Spring return opens piston and draws fresh air back into the bladder
+      this.compression = Math.max(0, this.compression - this.releaseSpeed * dt);
+      this.volume = Math.min(this.maxVolume, this.volume + this.intakeRate * dt);
+      this.decayAgeSec += dt;
+    }
+
+    // Exponential half-life decay applies continuously: P(t) = P_0 * 0.5^(t / t_{1/2})
+    this.pressure = applyHalfLifeDecay(this.pressure, dt, this.halfLifeSec);
+    if (this.pressure < 0.05) {
+      this.pressure = 0;
+      this.decayAgeSec = 0;
+    }
+
+    // Smooth visual pulse & instantaneous flow readout
+    this.lastOutputFlow = expelledVolume / dt;
+    this.strokePulse = applyHalfLifeDecay(this.strokePulse, dt, 0.14);
+    if (this.strokePulse < 0.01) this.strokePulse = 0;
+
+    // Slew nozzle angle cleanly toward target gimbal offset
+    const offsetDelta = this.nozzleTargetOffsetDeg - this.nozzleOffsetDeg;
+    if (Math.abs(offsetDelta) > 0.05) {
+      const maxStep = this.nozzleSlewDegPerSec * dt;
+      this.nozzleOffsetDeg += clamp(offsetDelta, -maxStep, maxStep);
+    } else {
+      this.nozzleOffsetDeg = this.nozzleTargetOffsetDeg;
+    }
+    this.nozzleAngleRad = normalizeAngle(this.inwardAngleRad + this.nozzleOffsetDeg * DEG_TO_RAD);
+  }
+
+  /**
+   * Normalized pressure ratio [0, 1].
+   */
+  getPressureRatio() {
+    return clamp(this.pressure / this.maxPressure, 0, 1);
+  }
+
+  /**
+   * Normalized bladder fill ratio [0, 1].
+   */
+  getVolumeRatio() {
+    return clamp(this.volume / this.maxVolume, 0, 1);
+  }
+
+  /**
+   * Predict remaining pressure after `seconds` with no additional pumping.
+   * @param {number} seconds
+   * @returns {number}
+   */
+  getPredictedPressureAfter(seconds) {
+    return applyHalfLifeDecay(this.pressure, seconds, this.halfLifeSec);
+  }
+
+  /**
+   * Logical Canvas mount position on the cyclotron ring lane.
+   * @param {object} metrics Output of `computeRingMetrics`.
+   */
+  getWorldPosition(metrics) {
+    return polarToCartesian(metrics, this.radiusNorm, this.angleRad);
+  }
+
+  /**
+   * Logical Canvas radius used for rendering & hit testing.
+   * @param {object} metrics
+   * @returns {number}
+   */
+  getHitRadiusPx(metrics) {
+    return Math.max(18, this.laneWidthNorm * metrics.outerRadius * 0.62);
+  }
+
+  /**
+   * Test whether logical Canvas coordinates hit this bellows rig.
+   * @param {object} metrics
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [extraMarginPx=8]
+   * @returns {boolean}
+   */
+  hitTest(metrics, x, y, extraMarginPx = 8) {
+    const pos = this.getWorldPosition(metrics);
+    const hitR = this.getHitRadiusPx(metrics) + extraMarginPx;
+    return Math.hypot(x - pos.x, y - pos.y) <= hitR;
+  }
+
+  /**
+   * Return a plain diagnostic snapshot for HUD telemetry.
+   */
+  getSnapshot() {
+    return {
+      id: this.id,
+      keyIndex: this.keyIndex,
+      bearingDeg: this.bearingDeg,
+      pressure: this.pressure,
+      pressureRatio: this.getPressureRatio(),
+      volume: this.volume,
+      volumeRatio: this.getVolumeRatio(),
+      compression: this.compression,
+      halfLifeSec: this.halfLifeSec,
+      nozzleOffsetDeg: this.nozzleOffsetDeg,
+      decayAgeSec: this.decayAgeSec,
+      isCompressing: this.isCompressing(),
+    };
+  }
+}
+
+/**
  * Create a clean initial world state container for a level.
  * @param {object | null} levelConfig
  */
 export function createEmptyWorldState(levelConfig = null) {
+  const ring = createRingGeometry(levelConfig?.ring || null);
+  const bellows = (levelConfig?.bellows || []).map((cfg) => new Bellows(cfg, ring));
+  if (bellows.length > 0) {
+    bellows[0].isSelected = true;
+  }
+
   return {
     level: levelConfig,
-    ring: createRingGeometry(levelConfig?.ring || null),
+    ring,
     cycleTime: 0,
-    bellows: [],
+    bellows,
     nozzles: [],
     hearths: [],
     particles: [],

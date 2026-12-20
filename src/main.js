@@ -80,9 +80,12 @@ class GameApp {
     this.smoothedDtMs = PHYSICS_CONSTANTS.FIXED_DT * 1000;
     this.lastHudClock = '';
 
-    // Pointer hover state in logical canvas coordinates
-    this.pointer = { active: false, x: 0, y: 0 };
+    // Pointer hover & bellows interaction state in logical canvas coordinates
+    this.pointer = { active: false, x: 0, y: 0, downX: 0, downY: 0, id: null };
     this.hoverSnap = null;
+    this.hoveredBellows = null;
+    this.activeDragBellows = null;
+    this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
     this.lastPolarText = '';
 
     // Accessibility motion preference
@@ -98,18 +101,27 @@ class GameApp {
   _bindHandlers() {
     this._onFrame = this._loop.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
+    this._onKeyUp = this._handleKeyUp.bind(this);
+    this._onBlur = this._releaseAllInputs.bind(this);
     this._onResize = this._handleResize.bind(this);
     this._onVisibilityChange = this._handleVisibilityChange.bind(this);
+    this._onPointerDown = this._handlePointerDown.bind(this);
     this._onPointerMove = this._handlePointerMove.bind(this);
+    this._onPointerUp = this._handlePointerUp.bind(this);
     this._onPointerLeave = this._handlePointerLeave.bind(this);
     this._onMotionChange = (event) => {
       this.reducedMotion = event.matches;
     };
 
     window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
     window.addEventListener('resize', this._onResize);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
+    this.dom.canvas.addEventListener('pointerdown', this._onPointerDown);
     this.dom.canvas.addEventListener('pointermove', this._onPointerMove);
+    this.dom.canvas.addEventListener('pointerup', this._onPointerUp);
+    this.dom.canvas.addEventListener('pointercancel', this._onPointerUp);
     this.dom.canvas.addEventListener('pointerleave', this._onPointerLeave);
     this.motionQuery.addEventListener('change', this._onMotionChange);
 
@@ -164,11 +176,18 @@ class GameApp {
    * Reset active sector state and transition into PLAYING.
    */
   startRun() {
+    this._releaseAllInputs();
+    this.hoveredBellows = null;
+    this.hoverSnap = null;
     this.world = createEmptyWorldState(getLevelByIndex(this.levelIndex));
+    this.selectedBellowsId = this.world.bellows[0]?.id ?? null;
     this.accumulator = 0;
     this.runElapsed = 0;
     this.lastHudClock = '';
     this.setState(GAME_STATES.PLAYING);
+    if (this.pointer.active) {
+      this._updateHoverState();
+    }
   }
 
   /**
@@ -190,10 +209,12 @@ class GameApp {
     }
 
     if (nextState !== GAME_STATES.PLAYING) {
+      this._releaseAllInputs();
       this.hoverSnap = null;
+      this.hoveredBellows = null;
       this._setPolarReadout('POLAR --');
     } else if (this.pointer.active) {
-      this._updateHoverSnap();
+      this._updateHoverState();
     }
 
     this._applyStateUI(nextState, payload);
@@ -269,7 +290,148 @@ class GameApp {
     if (key === 'Escape' && this.state !== GAME_STATES.MENU) {
       event.preventDefault();
       this.setState(GAME_STATES.MENU);
+      return;
     }
+
+    if (this.state !== GAME_STATES.PLAYING) {
+      return;
+    }
+
+    // Keys 1-6 select and compress the matching bellows rig
+    if (key >= '1' && key <= '6') {
+      const keyIndex = Number(key);
+      const bellows = this._findBellowsByKey(keyIndex);
+      if (bellows) {
+        event.preventDefault();
+        this.audio.unlock();
+        this._selectBellows(bellows);
+        const holdCode = event.code || `Digit${keyIndex}`;
+        bellows.setKeyHeld(holdCode, true);
+        if (!event.repeat) {
+          bellows.triggerClickPulse(0.16);
+        }
+      }
+      return;
+    }
+
+    // Space compresses the currently selected bellows rig
+    if (event.code === 'Space' || key === ' ') {
+      const selected = this._getSelectedBellows();
+      if (selected) {
+        event.preventDefault();
+        this.audio.unlock();
+        selected.setKeyHeld('Space', true);
+        if (!event.repeat) {
+          selected.triggerClickPulse(0.16);
+        }
+      }
+    }
+  }
+
+  _handleKeyUp(event) {
+    const key = event.key;
+    const isSpace = event.code === 'Space' || key === ' ';
+    const keyCode = isSpace ? 'Space' : (event.code || (key >= '1' && key <= '6' ? `Digit${key}` : null));
+    if (!keyCode) return;
+
+    for (const bellows of this.world.bellows) {
+      bellows.setKeyHeld(keyCode, false);
+    }
+  }
+
+  _handlePointerDown(event) {
+    if (this.state !== GAME_STATES.PLAYING) return;
+    if (event.button !== undefined && event.button !== 0) return;
+
+    const rect = this.dom.canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+
+    this.pointer.active = true;
+    this.pointer.x = x;
+    this.pointer.y = y;
+    this.pointer.downX = x;
+    this.pointer.downY = y;
+    this.pointer.id = event.pointerId ?? null;
+
+    const hit = this._hitTestBellows(x, y);
+    if (hit) {
+      event.preventDefault();
+      this.audio.unlock();
+      this._selectBellows(hit);
+      this.activeDragBellows = hit;
+      hit.setPointerHeld(true);
+      hit.triggerClickPulse(0.16);
+      this.hoverSnap = null;
+
+      if (typeof this.dom.canvas.setPointerCapture === 'function' && event.pointerId !== undefined) {
+        try {
+          this.dom.canvas.setPointerCapture(event.pointerId);
+        } catch {
+          // Ignore synthetic events without an active pointer ID
+        }
+      }
+    }
+  }
+
+  _handlePointerUp(event) {
+    if (this.activeDragBellows) {
+      this.activeDragBellows.setPointerHeld(false);
+      this.activeDragBellows.isDraggingNozzle = false;
+      this.activeDragBellows = null;
+    }
+
+    if (typeof this.dom.canvas.releasePointerCapture === 'function' && event.pointerId !== undefined) {
+      try {
+        if (this.dom.canvas.hasPointerCapture?.(event.pointerId)) {
+          this.dom.canvas.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore synthetic release errors
+      }
+    }
+
+    this.pointer.id = null;
+    if (this.state === GAME_STATES.PLAYING && this.pointer.active) {
+      this._updateHoverState();
+    }
+  }
+
+  _releaseAllInputs() {
+    this.activeDragBellows = null;
+    this.pointer.id = null;
+    for (const bellows of this.world.bellows) {
+      bellows.releaseAllInputs();
+    }
+  }
+
+  _findBellowsByKey(keyIndex) {
+    return this.world.bellows.find((b) => b.keyIndex === keyIndex) || null;
+  }
+
+  _getSelectedBellows() {
+    if (this.selectedBellowsId) {
+      const match = this.world.bellows.find((b) => b.id === this.selectedBellowsId);
+      if (match) return match;
+    }
+    return this.world.bellows[0] || null;
+  }
+
+  _selectBellows(target) {
+    this.selectedBellowsId = target.id;
+    for (const bellows of this.world.bellows) {
+      bellows.isSelected = bellows.id === target.id;
+    }
+  }
+
+  _hitTestBellows(x, y) {
+    const metrics = this.renderer.getRingMetrics();
+    for (const bellows of this.world.bellows) {
+      if (bellows.hitTest(metrics, x, y, 10)) {
+        return bellows;
+      }
+    }
+    return null;
   }
 
   _handleResize() {
@@ -285,7 +447,7 @@ class GameApp {
     }
 
     if (this.pointer.active && this.state === GAME_STATES.PLAYING) {
-      this._updateHoverSnap();
+      this._updateHoverState();
     }
   }
 
@@ -295,18 +457,53 @@ class GameApp {
     this.pointer.x = event.clientX - rect.left;
     this.pointer.y = event.clientY - rect.top;
 
-    if (this.state === GAME_STATES.PLAYING) {
-      this._updateHoverSnap();
+    if (this.state !== GAME_STATES.PLAYING) return;
+
+    if (this.activeDragBellows) {
+      const dragDist = Math.hypot(
+        this.pointer.x - this.pointer.downX,
+        this.pointer.y - this.pointer.downY,
+      );
+      if (dragDist >= 7) {
+        this.activeDragBellows.isDraggingNozzle = true;
+        this.activeDragBellows.aimNozzleTowardPoint(
+          this.renderer.getRingMetrics(),
+          this.pointer.x,
+          this.pointer.y,
+        );
+      }
+      this._updateBellowsTelemetry(this.activeDragBellows);
+      return;
     }
+
+    this._updateHoverState();
   }
 
   _handlePointerLeave() {
     this.pointer.active = false;
     this.hoverSnap = null;
-    this._setPolarReadout('POLAR --');
+    if (this.hoveredBellows) {
+      this.hoveredBellows.isHovered = false;
+      this.hoveredBellows = null;
+    }
+    if (!this.activeDragBellows) {
+      this._setPolarReadout('POLAR --');
+    }
   }
 
-  _updateHoverSnap() {
+  _updateHoverState() {
+    const hit = this._hitTestBellows(this.pointer.x, this.pointer.y);
+    for (const bellows of this.world.bellows) {
+      bellows.isHovered = bellows === hit;
+    }
+    this.hoveredBellows = hit;
+
+    if (hit) {
+      this.hoverSnap = null;
+      this._updateBellowsTelemetry(hit);
+      return;
+    }
+
     const snap = snapToRingGrid(
       this.renderer.getRingMetrics(),
       this.world.ring,
@@ -319,8 +516,21 @@ class GameApp {
       const deg = String(Math.round(snap.bearingDeg)).padStart(3, '0');
       this._setPolarReadout(`${snap.laneCode}:${snap.laneLabel} · ${deg}°`);
     } else {
-      this._setPolarReadout('POLAR --');
+      const selected = this._getSelectedBellows();
+      if (selected) {
+        this._updateBellowsTelemetry(selected);
+      } else {
+        this._setPolarReadout('POLAR --');
+      }
     }
+  }
+
+  _updateBellowsTelemetry(bellows) {
+    const pPct = Math.round(bellows.getPressureRatio() * 100);
+    const vPct = Math.round(bellows.getVolumeRatio() * 100);
+    const sign = bellows.nozzleOffsetDeg >= 0.5 ? '+' : '';
+    const nozzle = `${sign}${Math.round(bellows.nozzleOffsetDeg)}°`;
+    this._setPolarReadout(`${bellows.id} P:${pPct}% V:${vPct}% N:${nozzle} t½:${bellows.halfLifeSec.toFixed(1)}s`);
   }
 
   _setPolarReadout(text) {
@@ -331,7 +541,9 @@ class GameApp {
   }
 
   _handleVisibilityChange() {
-    if (!document.hidden) {
+    if (document.hidden) {
+      this._releaseAllInputs();
+    } else {
       this.lastTimestamp = performance.now();
       this.accumulator = 0;
     }
@@ -352,9 +564,14 @@ class GameApp {
     }
     this._resizeObserver?.disconnect();
     window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
+    window.removeEventListener('blur', this._onBlur);
     window.removeEventListener('resize', this._onResize);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    this.dom.canvas.removeEventListener('pointerdown', this._onPointerDown);
     this.dom.canvas.removeEventListener('pointermove', this._onPointerMove);
+    this.dom.canvas.removeEventListener('pointerup', this._onPointerUp);
+    this.dom.canvas.removeEventListener('pointercancel', this._onPointerUp);
     this.dom.canvas.removeEventListener('pointerleave', this._onPointerLeave);
     this.motionQuery.removeEventListener('change', this._onMotionChange);
     this.audio.dispose();
@@ -408,6 +625,12 @@ class GameApp {
     if (formattedClock !== this.lastHudClock && this.dom.elapsedText) {
       this.lastHudClock = formattedClock;
       this.dom.elapsedText.textContent = formattedClock;
+    }
+
+    // Keep live bellows decay readout fresh while hovering/dragging a rig or idling outside ring
+    const focusedBellows = this.activeDragBellows || this.hoveredBellows || (!this.hoverSnap?.inBounds ? this._getSelectedBellows() : null);
+    if (focusedBellows) {
+      this._updateBellowsTelemetry(focusedBellows);
     }
   }
 

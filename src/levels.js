@@ -24,6 +24,13 @@ const SECTOR_01_CONDUITS = Object.freeze([
   Object.freeze({ id: 'NW', bearingDeg: 315, startLane: 0, endLane: 2, connectsCore: false, kind: 'secondary' }),
 ]);
 
+const SECTOR_01_BELLOWS = Object.freeze([
+  Object.freeze({ id: 'B1', keyIndex: 1, laneIndex: 2, bearingDeg: 0, halfLifeSec: 2.4, nozzleOffsetDeg: 0 }),
+  Object.freeze({ id: 'B2', keyIndex: 2, laneIndex: 2, bearingDeg: 90, halfLifeSec: 2.0, nozzleOffsetDeg: 0 }),
+  Object.freeze({ id: 'B3', keyIndex: 3, laneIndex: 2, bearingDeg: 180, halfLifeSec: 2.4, nozzleOffsetDeg: 0 }),
+  Object.freeze({ id: 'B4', keyIndex: 4, laneIndex: 2, bearingDeg: 270, halfLifeSec: 1.8, nozzleOffsetDeg: 0 }),
+]);
+
 export const LEVEL_MANIFEST = Object.freeze([
   Object.freeze({
     id: 1,
@@ -36,6 +43,7 @@ export const LEVEL_MANIFEST = Object.freeze([
       lanes: DEFAULT_RING_LANES,
       conduits: SECTOR_01_CONDUITS,
     }),
+    bellows: SECTOR_01_BELLOWS,
   }),
 ]);
 

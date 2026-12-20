@@ -523,6 +523,7 @@ body {
   color: var(--accent-cyan);
   letter-spacing: 0.06em;
   min-width: 14ch;
+  white-space: nowrap;
 }
 
 .state-debug-nav {
