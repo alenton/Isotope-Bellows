@@ -46,6 +46,7 @@ function getDomRefs() {
     elapsedText: document.getElementById('hud-elapsed'),
     clearTime: document.getElementById('clear-time'),
     clearSector: document.getElementById('clear-sector'),
+    clearSummary: document.getElementById('clear-summary'),
     gameoverReason: document.getElementById('gameover-reason'),
     gameoverTime: document.getElementById('gameover-time'),
     gameoverCause: document.getElementById('gameover-cause'),
@@ -269,6 +270,9 @@ class GameApp {
 
     if (this.dom.sectorText) {
       this.dom.sectorText.textContent = `${level.code} / ${totalLevels}`;
+      if (this.dom.sectorText.setAttribute) {
+        this.dom.sectorText.setAttribute('title', level.name);
+      }
     }
 
     if (state !== GAME_STATES.PLAYING) {
@@ -288,6 +292,9 @@ class GameApp {
       }
       if (this.dom.clearSector) {
         this.dom.clearSector.textContent = level.code;
+      }
+      if (this.dom.clearSummary) {
+        this.dom.clearSummary.textContent = `Sector ${level.code} (${level.name}) stabilized within target containment band.`;
       }
     }
 
@@ -895,7 +902,7 @@ class GameApp {
       PHYSICS_CONSTANTS.MAX_ACCUMULATED_DT,
     );
 
-    // Fixed-timestep physics pipeline ready for Phase 2+ mechanics
+    // Fixed-timestep physics pipeline & win/lose evaluation
     while (this.accumulator >= PHYSICS_CONSTANTS.FIXED_DT) {
       stepPhysics(this.world, PHYSICS_CONSTANTS.FIXED_DT);
       if (this.world.ambientCycle?.phaseFlipped) {
@@ -903,6 +910,10 @@ class GameApp {
         this.renderer.triggerPhaseFlipPulse(this.world.ambientCycle.phase);
       }
       this.accumulator -= PHYSICS_CONSTANTS.FIXED_DT;
+
+      if (this._checkEndConditions()) {
+        return;
+      }
     }
 
     const formattedClock = `${this.runElapsed.toFixed(1)}s`;
@@ -941,6 +952,35 @@ class GameApp {
         this._updateBellowsTelemetry(selected);
       }
     }
+  }
+
+  _checkEndConditions() {
+    if (this.state !== GAME_STATES.PLAYING) return false;
+
+    const hearths = this.world.hearths || [];
+    for (const hearth of hearths) {
+      if (hearth.isFlameout()) {
+        this.setState(GAME_STATES.GAME_OVER, {
+          cause: 'FLAMEOUT — 0°K',
+          reason: `${hearth.id} lost thermal containment and extinguished at 0°K.`,
+        });
+        return true;
+      }
+      if (hearth.isMeltdown()) {
+        this.setState(GAME_STATES.GAME_OVER, {
+          cause: 'MELTDOWN — 100%',
+          reason: `${hearth.id} exceeded critical thermal load (1000°K) and breached.`,
+        });
+        return true;
+      }
+    }
+
+    if (this.world.stabilization?.isComplete) {
+      this.setState(GAME_STATES.LEVEL_CLEAR);
+      return true;
+    }
+
+    return false;
   }
 
   _updateTelemetry(rawDt) {

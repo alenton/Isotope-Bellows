@@ -472,6 +472,11 @@ export class CyclotronRenderer {
       this._drawTelemetryRails(ctx, world, pulse);
     }
 
+    // 4b. Diegetic tutorial coaching cue for Level 1 (when tutorialMode is active)
+    if (state === 'PLAYING' && world.level?.tutorialMode) {
+      this._drawTutorialCue(ctx, metrics, world, pulse);
+    }
+
     // 5. Interactive polar snap reticle during active play
     if (state === 'PLAYING' && ring && hoverSnap && hoverSnap.inBounds) {
       this._drawPolarSnapReticle(ctx, metrics, ring, hoverSnap, palette.secondary);
@@ -2338,5 +2343,66 @@ export class CyclotronRenderer {
     grad.addColorStop(1, `rgba(${rgb}, ${edgeAlpha.toFixed(3)})`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
+  }
+
+  _drawTutorialCue(ctx, metrics, world, pulse) {
+    const b1 = world.bellows?.[0];
+    const h1 = world.hearths?.[0];
+    const stab = world.stabilization;
+    if (!b1 || !h1 || !stab) return;
+
+    const absOffset = Math.abs(b1.nozzleOffsetDeg);
+    let label = 'HOLD H1 IN GREEN BAND';
+    let sub = `${Math.max(0, stab.targetSec - stab.progressSec).toFixed(1)}S REMAINING`;
+    let accentRgb = '46, 230, 155';
+
+    if (absOffset > 6) {
+      const turnHint = b1.nozzleOffsetDeg > 0 ? 'Q / A' : 'E / D';
+      label = `STEP 1 · ALIGN B1 TO H1 (${Math.round(b1.nozzleOffsetDeg)}°)`;
+      sub = `DRAG NOZZLE OR HOLD ${turnHint}`;
+      accentRgb = '255, 170, 43';
+    } else if (b1.pressure < 18 && h1.temp < h1.safeMin + 90) {
+      label = 'STEP 2 · PUMP RHYTHMICALLY';
+      sub = 'CLICK B1 OR TAP 1 / W / SPACE (RELEASE TO REFILL)';
+      accentRgb = '57, 208, 255';
+    } else if (!stab.allSafe) {
+      if (h1.isUnderheated()) {
+        label = 'H1 COOLING BELOW SAFE BAND';
+        sub = 'PUMP B1 TO REHEAT INTO 440–760°K';
+        accentRgb = '107, 198, 255';
+      } else {
+        label = 'H1 OVERHEATING ABOVE SAFE BAND';
+        sub = 'EASE OFF PUMPING TO LET HALF-LIFE DECAY';
+        accentRgb = '255, 120, 62';
+      }
+    }
+
+    ctx.save();
+    ctx.font = `700 10.5px ${MONO_FONT}`;
+    const mainW = ctx.measureText(label).width;
+    ctx.font = `500 9px ${MONO_FONT}`;
+    const subW = ctx.measureText(sub).width;
+    const boxW = Math.min(this.width - 28, Math.max(mainW, subW) + 30);
+    const boxH = 40;
+    const boxX = (this.width - boxW) * 0.5;
+    // Place cleanly in the unobstructed lower arc interior of the tutorial ring
+    const boxY = Math.min(this.height - 90, metrics.cy + metrics.outerRadius * 0.52);
+
+    ctx.fillStyle = 'rgba(8, 13, 19, 0.88)';
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(${accentRgb}, ${(0.52 + pulse * 0.32).toFixed(3)})`;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 10.5px ${MONO_FONT}`;
+    ctx.fillStyle = `rgba(${accentRgb}, 0.98)`;
+    ctx.fillText(label, this.width * 0.5, boxY + 13);
+
+    ctx.font = `500 9px ${MONO_FONT}`;
+    ctx.fillStyle = 'rgba(202, 222, 236, 0.86)';
+    ctx.fillText(sub, this.width * 0.5, boxY + 27);
+    ctx.restore();
   }
 }
